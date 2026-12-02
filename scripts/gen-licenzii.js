@@ -24,5 +24,13 @@ const text = [
   "",
   "«стд/вектор» — перевод основных методов Victor.js на «Понятный» — MIT License:",
   read("licenses/victor-LICENSE.txt"),
+  "",
+  "«стд/3д» — формулы матриц (перспектива, вид, повороты) по образцу gl-matrix — MIT License:",
+  read("licenses/gl-matrix-LICENSE.txt"),
+  "",
+  "SDL2 — не входит в «Понятный»: нативные 3D-программы загружают системную библиотеку SDL2 (Linux) или SDL2.dll рядом с программой (Windows) — zlib License:",
+  read("licenses/SDL2-zlib-LICENSE.txt"),
+  "",
+  "Нативная сборка (--нативно) — собственный кодогенератор x86-64 и компоновщик ELF/PE. Готовые программы динамически подключают системную библиотеку C: glibc (LGPL 2.1+, Linux) или msvcrt.dll/kernel32.dll (Windows). Они не входят в программу и не копируются. OpenGL — системный драйвер (например, Mesa, лицензия MIT).",
 ].join("\n");
 fs.writeFileSync(path.join(root, "src", "licenzii.js"), "module.exports = " + JSON.stringify(text) + ";\n");

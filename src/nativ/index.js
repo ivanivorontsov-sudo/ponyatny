@@ -9,11 +9,12 @@ const RT_FILES = ["core", "ops", "obj", "methods", "builtins", "extras", "json",
 let RT = null;
 function runtimeSources() {
   if (RT) return RT;
-  try { RT = require("./rt-sborka.js"); } catch (e) {
-    const fs = require("fs"), path = require("path");
+  const fs = require("fs"), path = require("path");
+  const dir = path.join(__dirname, "rt");
+  if (fs.existsSync(path.join(dir, "core.niz"))) {
     RT = {};
-    for (const f of RT_FILES) RT[f] = fs.readFileSync(path.join(__dirname, "rt", f + ".niz"), "utf8");
-  }
+    for (const f of RT_FILES) RT[f] = fs.readFileSync(path.join(dir, f + ".niz"), "utf8");
+  } else RT = require("./rt-sborka.js");
   return RT;
 }
 

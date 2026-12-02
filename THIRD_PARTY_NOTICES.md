@@ -7,5 +7,11 @@
 | Python 3.12: heapq, bisect, statistics, colorsys, textwrap | переведены на «Понятный» и встроены в компилятор как `стд/куча`, `стд/поиск`, `стд/статистика`, `стд/цвет`, `стд/текст` | PSF License 2.0, © Python Software Foundation, `licenses/python-PSF-LICENSE.txt` |
 | Easing Equations (Robert Penner) | переведены на «Понятный»: `стд/плавность` | BSD 3-Clause, `licenses/penner-easing-BSD.txt` |
 | Victor.js (Max Kueng, George Crabtree) | основные методы переведены на «Понятный»: `стд/вектор` | MIT, `licenses/victor-LICENSE.txt` |
+| gl-matrix (Brandon Jones, Colin MacKenzie IV) | формулы матриц (перспектива, вид, повороты) переведены на «Понятный»: `стд/3д` | MIT, `licenses/gl-matrix-LICENSE.txt` |
+| SDL2 (Sam Lantinga и др.) | нативные 3D-программы загружают системную `libSDL2-2.0.so.0` или `SDL2.dll` рядом с программой; в «Понятный» и релизы не входит | zlib, `licenses/SDL2-zlib-LICENSE.txt` |
+| OpenGL-драйвер системы (например, Mesa) | нативное 3D; функции загружаются через `SDL_GL_GetProcAddress` | MIT (Mesa); в «Понятный» не входит |
+| glibc (Linux), msvcrt.dll и kernel32.dll (Windows) | нативные программы подключают системную библиотеку C динамически; она не копируется в программу | LGPL 2.1+ (glibc) / компоненты Windows |
 
 Квантовый симулятор `стд/квант`, `стд/игра`, графика (`src/grafika.js`) и iOS-оболочка (`src/ios.js`) написаны для «Понятного» с нуля; формулы вентилей и алгоритмов — стандартные из учебной литературы (Nielsen, Chuang). Для сборки под iOS на Mac используются Xcode (Apple) и XcodeGen (MIT, устанавливается отдельно через Homebrew и в проект не входит).
+
+Нативный компилятор (`src/nativ/`) написан для «Понятного» с нуля: перевод в язык «Низ», кодогенератор и ассемблер x86-64, сборка ELF и PE, среда выполнения (NaN-упаковка значений, сборщик мусора, JSON, регулярные выражения, FFI, 3D). Сторонний код в него не входит. Справочные программы на C в `docs` и тестах нет; они не нужны ни для сборки, ни для работы. WebGL-слой песочницы (`src/grafika3d.js`) тоже написан с нуля; three.js и twgl не используются.
