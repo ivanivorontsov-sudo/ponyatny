@@ -1347,6 +1347,8 @@
     "скопируй_в_буфер": [1, 1], "прочитай_буфер": [0, 0],
     "информация_устройства": [0, 0], "заряд_батареи": [0, 0],
     "сеть_доступна": [0, 0], "открой_настройки": [0, 0],
+    "библиотека": [1, 1], "внешняя_функция": [3, 3], "функция_по_адресу": [2, 2], "по_адресу": [2, 2], "обратный_вызов": [2, 2], "буфер": [1, 1], "буфер_ф32": [1, 1], "буфер_ф64": [1, 1], "буфер_ц32": [1, 1], "буфер_ц16": [1, 1], "буфер_ц8": [1, 1],
+    "г3_окно": [2, 3], "г3_шейдер": [2, 2], "г3_меш": [2, 3], "г3_рисовать": [1, 2], "г3_использовать": [1, 1], "г3_униформа": [3, 3], "г3_униформа_целое": [3, 3], "г3_текстура": [3, 3], "г3_текстура_файл": [1, 1], "г3_текстура_слот": [1, 2], "г3_очистить": [0, 3], "г3_режим": [2, 2], "г3_цикл": [1, 1], "г3_стоп": [0, 0], "г3_клавиша": [1, 1], "г3_мышь": [0, 0], "г3_захват_мыши": [1, 1], "г3_размер": [0, 0], "г3_время": [0, 0], "г3_снимок": [1, 1],
   };
   const BUILTIN_CLASSES = ["Ошибка"];
   const TYPES = ["число", "строка", "логическое", "список", "словарь", "функция", "ничего", "любое", "целое", "множество"];
@@ -2258,6 +2260,8 @@
     const frozenMaps = new WeakSet();
     const fail = (msg) => { throw new PonError(msg); };
     R.fail = fail;
+    class PonBuf { constructor(n) { this.size = n; this.dv = new DataView(new ArrayBuffer(n)); } toString() { return "<буфер " + this.size + " байт>"; } }
+    R.PonBuf = PonBuf;
     const typeName = (v) => {
       if (v === null || v === undefined) return "ничего";
       if (typeof v === "number") return "число";
@@ -2267,6 +2271,7 @@
       if (v instanceof Map) return "словарь";
       if (v instanceof Set) return "множество";
       if (v && v.__iface) return "интерфейс";
+      if (v instanceof PonBuf) return "буфер";
       if (typeof v === "function") return "функция";
       if (v && v.__cls) return v.__cls;
       return "значение";
@@ -2498,7 +2503,20 @@
     };
     const regex = (p, flags) => { needStr(p, "шаблон"); try { return new RegExp(p, flags); } catch (e) { fail("неправильный шаблон «" + p + "»"); } };
     const numM = { "округли": (n, k) => R.b["округли"](n, k), "целое": (n) => Math.trunc(n), "строкой": (n) => show(n), "модуль": (n) => Math.abs(n) };
-    const methodsFor = (o) => (typeof o === "string" ? strM : Array.isArray(o) ? listM : o instanceof Map ? dictM : o instanceof Set ? setM : typeof o === "number" ? numM : {});
+    const BUF_T = { i8: [1, "Int8"], u8: [1, "Uint8"], bool: [1, "Uint8"], i16: [2, "Int16"], u16: [2, "Uint16"], i32: [4, "Int32"], int: [4, "Int32"], u32: [4, "Uint32"], f32: [4, "Float32"], float: [4, "Float32"], f64: [8, "Float64"], double: [8, "Float64"], i64: [8, "BigInt64"], u64: [8, "BigUint64"] };
+    const bufType = (t) => { needStr(t, "тип"); const d = BUF_T[t]; if (!d) fail("неизвестный тип «" + t + "» (можно i8 u8 i16 u16 i32 u32 i64 u64 f32 f64 bool)"); return d; };
+    const bufOff = (b, o, w) => { needNum(o, "смещение"); o = Math.trunc(o); if (o < 0 || o + w > b.size) fail("смещение " + o + " за пределами буфера (размер " + b.size + " байт)"); return o; };
+    const bufM = {
+      "запиши": (b, t, o, x) => { const [w, k] = bufType(t); o = bufOff(b, o, w); const v = typeof x === "boolean" ? +x : needNum(x, "значение"); if (k.startsWith("Big")) b.dv["set" + k](o, BigInt(Math.trunc(v)), true); else b.dv["set" + k](o, v, true); return b; },
+      "читай": (b, t, o) => { const [w, k] = bufType(t); o = bufOff(b, o, w); const v = b.dv["get" + k](o, true); return t === "bool" ? v !== 0 : Number(v); },
+      "размер": (b) => b.size,
+      "строка": (b, o) => { o = o === undefined ? 0 : Math.trunc(needNum(o, "смещение")); const u = new Uint8Array(b.dv.buffer, 0, b.size); let e = o; while (e < b.size && u[e]) e++; return new TextDecoder().decode(u.subarray(o, e)); },
+      "список": (b, t) => { const [w] = bufType(t); const r = []; for (let i = 0; i + w <= b.size; i += w) r.push(bufM["читай"](b, t, i)); return r; },
+      "адрес": () => { fail("адрес буфера есть только в нативной сборке (ponyatny собрать файл.pon --нативно)"); },
+    };
+    const NATIVE_ONLY = "внешние библиотеки (.so/.dll) можно вызывать только в нативной сборке: ponyatny собрать файл.pon --нативно";
+    const bufFrom = (l, t) => { const it = R.iter(l); const w = BUF_T[t][0]; const b = new PonBuf(it.length * w); it.forEach((x, i) => bufM["запиши"](b, t, i * w, x)); return b; };
+    const methodsFor = (o) => (o instanceof PonBuf ? bufM : typeof o === "string" ? strM : Array.isArray(o) ? listM : o instanceof Map ? dictM : o instanceof Set ? setM : typeof o === "number" ? numM : {});
     R.call = (o, k, args) => {
       if (o == null) fail("нельзя вызвать «" + k + "» у «ничего». Подсказка: используй «?.»");
       if (isCls(o)) { if (statics(o).includes(k) && typeof o[k] === "function") return o[k](...args); fail("у класса «" + o.prototype.__cls + "» нет общей функции «" + k + "»." + hint(k, statics(o))); }
@@ -2768,6 +2786,9 @@
       "код": (s) => strM["код"](needStr(s, "символ")),
       "бит_и": (a, b) => bitInt(a) & bitInt(b), "бит_или": (a, b) => bitInt(a) | bitInt(b), "бит_искл": (a, b) => bitInt(a) ^ bitInt(b), "бит_не": (a) => ~bitInt(a),
       "сдвиг_влево": (a, b) => bitInt(a) << bitInt(b), "сдвиг_вправо": (a, b) => bitInt(a) >> bitInt(b), "сдвиг_вправо_без_знака": (a, b) => bitInt(a) >>> bitInt(b),
+      "буфер": (n) => { needNum(n, "размер буфера"); if (n < 0 || n > 2e9) fail("размер буфера должен быть от 0 до 2 000 000 000 байт"); return new PonBuf(Math.trunc(n)); },
+      "буфер_ф32": (l) => bufFrom(l, "f32"), "буфер_ф64": (l) => bufFrom(l, "f64"), "буфер_ц32": (l) => bufFrom(l, "i32"), "буфер_ц16": (l) => bufFrom(l, "u16"), "буфер_ц8": (l) => bufFrom(l, "u8"),
+      "библиотека": () => fail(NATIVE_ONLY), "внешняя_функция": () => fail(NATIVE_ONLY), "функция_по_адресу": () => fail(NATIVE_ONLY), "по_адресу": () => fail(NATIVE_ONLY), "обратный_вызов": () => fail(NATIVE_ONLY),
       "в_json": (v, ind) => JSON.stringify(toJson(v), null, ind === undefined ? undefined : needNum(ind, "отступ")),
       "из_json": (t) => { needStr(t, "текст JSON"); let v; try { v = JSON.parse(t); } catch (e) { fail("текст не похож на JSON: " + e.message); } return fromJson(v); },
       "нумеруй": (l) => pairList(R.iter(l).map((x, i) => [i, x])),
@@ -2896,6 +2917,12 @@
         return toPon(gfx().call(name, a, R));
       };
     }
+    for (const name of ["г3_окно", "г3_шейдер", "г3_меш", "г3_рисовать", "г3_использовать", "г3_униформа", "г3_униформа_целое", "г3_текстура", "г3_текстура_файл", "г3_текстура_слот", "г3_очистить", "г3_режим", "г3_цикл", "г3_стоп", "г3_клавиша", "г3_мышь", "г3_захват_мыши", "г3_размер", "г3_время", "г3_снимок"]) {
+      R.b[name] = (...a) => {
+        if (!io.gfx3d) fail("3D работает в песочнице «Понятного» (WebGL) и в нативной сборке (ponyatny собрать файл.pon --нативно); в обычном запуске через Node его нет");
+        return toPon(io.gfx3d.call(name, a, R));
+      };
+    }
     return R;
   }
 
@@ -2922,7 +2949,7 @@
     io = io || {};
     const lines = [];
     const js = compile(src, { file: io.file, resolve: io.resolve, guard: io.guard !== false, warn: io.warn });
-    execute(js, { write: (s) => { lines.push(s); if (io.write) io.write(s); }, writeErr: (s) => { if (io.writeErr) io.writeErr(s); else { lines.push(s); if (io.write) io.write(s); } }, ask: io.ask || (() => ""), fs: io.fs, system: io.system, maxSteps: io.maxSteps, args: io.args || [], gfx: io.gfx, feature: io.feature ? (t) => { lines.push(t); io.feature(t); } : undefined });
+    execute(js, { write: (s) => { lines.push(s); if (io.write) io.write(s); }, writeErr: (s) => { if (io.writeErr) io.writeErr(s); else { lines.push(s); if (io.write) io.write(s); } }, ask: io.ask || (() => ""), fs: io.fs, system: io.system, maxSteps: io.maxSteps, args: io.args || [], gfx: io.gfx, gfx3d: io.gfx3d, feature: io.feature ? (t) => { lines.push(t); io.feature(t); } : undefined });
     return lines;
   }
 
@@ -2956,5 +2983,5 @@
       "}}\n";
   }
 
-  return { VERSION: "2.7.0", transliterate, makeRenamer, jsIdent, nearest, autoKeyword, mixedScript, MAX_DEPTH, tokenize, parse, analyze, generate, frontend, compile, run, execute, standalone, makeRuntime, nodeAsk, resolveImports, CompileError, suggest, levenshtein, KEYWORDS: ALL_WORDS.concat(Object.keys(ALIASES)), ALIASES, RESERVED, BUILTINS, TYPES };
+  return { VERSION: "2.8.0", transliterate, makeRenamer, jsIdent, nearest, autoKeyword, mixedScript, MAX_DEPTH, tokenize, parse, analyze, generate, frontend, compile, run, execute, standalone, makeRuntime, nodeAsk, resolveImports, CompileError, suggest, levenshtein, KEYWORDS: ALL_WORDS.concat(Object.keys(ALIASES)), ALIASES, RESERVED, BUILTINS, TYPES };
 });

@@ -1,0 +1,161 @@
+// JSON: в_json / из_json (как JSON.stringify / JSON.parse в режиме JS).
+fn json_str(b, v) {
+  var p = v & LOW48; var s = p->sp; var n = p->blen; var i = 0; var nb[2];
+  sb_byte(b, '"');
+  while (i < n) {
+    var c = ld8(s + i);
+    if (c == '"') { sb_cs(b, "\\\""); }
+    else if (c == '\\') { sb_cs(b, "\\\\"); }
+    else if (c == 10) { sb_cs(b, "\\n"); }
+    else if (c == 13) { sb_cs(b, "\\r"); }
+    else if (c == 9) { sb_cs(b, "\\t"); }
+    else if (c == 8) { sb_cs(b, "\\b"); }
+    else if (c == 12) { sb_cs(b, "\\f"); }
+    else if (c < 32) { snprintf(nb, 16, "\\u%04x", c); sb_cs(b, nb); }
+    else { sb_byte(b, c); }
+    i += 1;
+  }
+  sb_byte(b, '"');
+  return 0;
+}
+fn json_nl(b, ind, lvl) { if (ind > 0) { sb_byte(b, 10); var i = 0; while (i < ind * lvl) { sb_byte(b, ' '); i += 1; } } return 0; }
+fn json_key(b, k) {
+  if (is_t(k, T_STR)) { json_str(b, k); return 0; }
+  var t = 0; if (isnum(k)) { t = rt_show_js(k); } else { t = rt_show(k); } json_str(b, t); return 0;
+}
+fn json_to(b, v, ind, lvl) {
+  if (lvl > 200) { rt_fail("слишком глубокая вложенность значения"); }
+  if (ISNIL(v)) { sb_cs(b, "null"); return 0; }
+  if (v == TRUEV) { sb_cs(b, "true"); return 0; }
+  if (v == FALSEV) { sb_cs(b, "false"); return 0; }
+  if (isnum(v)) { if (fne(v, v) || feq(v, 1e400) || feq(v, -1e400)) { sb_cs(b, "null"); return 0; } var nb[8]; js_num(v, nb); sb_cs(b, nb); return 0; }
+  if (is_t(v, T_STR)) { json_str(b, v); return 0; }
+  var i = 0; var first = 1;
+  if (is_t(v, T_LIST) || is_t(v, T_SET)) {
+    var l = v; if (is_t(v, T_SET)) { l = rt_iter(v); }
+    if (LEN(l) == 0) { sb_cs(b, "[]"); return 0; }
+    sb_byte(b, '[');
+    while (i < LEN(l)) { if (i) { sb_byte(b, ','); } json_nl(b, ind, lvl + 1); json_to(b, ITEMS(l)[i], ind, lvl + 1); i += 1; }
+    json_nl(b, ind, lvl); sb_byte(b, ']'); return 0;
+  }
+  var d = 0;
+  if (is_t(v, T_DICT)) { d = v; }
+  else if (is_t(v, T_OBJ)) { d = (v & LOW48)->fields; }
+  else { rt_failf("значение типа «%s» нельзя записать в JSON", type_name(v), 0, 0); }
+  var n = dict_n(d);
+  sb_byte(b, '{');
+  while (i < n) {
+    var k = dict_k(d, i);
+    if (k != UNDEF && !(is_t(v, T_OBJ) && is_t(k, T_STR) && (k & LOW48)->blen >= 2 && ld8((k & LOW48)->sp) == '_' && ld8((k & LOW48)->sp + 1) == '_')) {
+      if (!first) { sb_byte(b, ','); }
+      first = 0;
+      json_nl(b, ind, lvl + 1); json_key(b, k); sb_byte(b, ':'); if (ind > 0) { sb_byte(b, ' '); }
+      json_to(b, dict_v(d, i), ind, lvl + 1);
+    }
+    i += 1;
+  }
+  if (first) { sb_byte(b, '}'); return 0; }
+  json_nl(b, ind, lvl); sb_byte(b, '}');
+  return 0;
+}
+fn b_v_json(F, self, argc, argv) {
+  var v = A0(argc, argv); var iv = A1(argc, argv); var ind = 0;
+  if (iv != UNDEF) { rt_num(iv, "отступ"); ind = f2i(ftrunc(iv)); if (flt(iv, 1.0)) { ind = 0; } if (ind > 10) { ind = 10; } }
+  if (v == UNDEF) { return NUL; }
+  var b = sb_new(); json_to(b, v, ind, 0); return sb_done(b);
+}
+// ---- разбор ----
+global jp_s; global jp_n; global jp_i;
+fn jp_fail(what) { rt_failf("текст не похож на JSON: %s (позиция %d)", what, jp_i, 0); return 0; }
+fn jp_ws() { while (jp_i < jp_n) { var c = ld8(jp_s + jp_i); if (c == ' ' || c == 9 || c == 10 || c == 13) { jp_i += 1; } else { break; } } return 0; }
+fn jp_hex4() {
+  var r = 0; var k = 0;
+  while (k < 4) {
+    if (jp_i >= jp_n) { jp_fail("обрыв в \\u"); }
+    var c = ld8(jp_s + jp_i); var d = 0;
+    if (c >= '0' && c <= '9') { d = c - '0'; } else if (c >= 'a' && c <= 'f') { d = c - 'a' + 10; } else if (c >= 'A' && c <= 'F') { d = c - 'A' + 10; } else { jp_fail("плохое \\u"); }
+    r = r * 16 + d; jp_i += 1; k += 1;
+  }
+  return r;
+}
+fn jp_string() {
+  jp_i += 1; var b = sb_new(); var eb[2];
+  while (1) {
+    if (jp_i >= jp_n) { sb_free(b); jp_fail("незакрытая строка"); }
+    var c = ld8(jp_s + jp_i);
+    if (c == '"') { jp_i += 1; break; }
+    if (c < 32) { sb_free(b); jp_fail("управляющий символ в строке"); }
+    if (c == '\\') {
+      jp_i += 1; if (jp_i >= jp_n) { jp_fail("обрыв строки"); }
+      var e = ld8(jp_s + jp_i); jp_i += 1;
+      if (e == 'n') { sb_byte(b, 10); } else if (e == 't') { sb_byte(b, 9); } else if (e == 'r') { sb_byte(b, 13); }
+      else if (e == 'b') { sb_byte(b, 8); } else if (e == 'f') { sb_byte(b, 12); }
+      else if (e == '"' || e == '\\' || e == '/') { sb_byte(b, e); }
+      else if (e == 'u') {
+        var cp = jp_hex4();
+        if (cp >= 0xD800 && cp < 0xDC00 && jp_i + 1 < jp_n && ld8(jp_s + jp_i) == '\\' && ld8(jp_s + jp_i + 1) == 'u') {
+          jp_i += 2; var lo = jp_hex4(); cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
+        }
+        var k = utf8_enc(cp, eb); sb_add(b, eb, k);
+      } else { sb_free(b); jp_fail("плохая escape-последовательность"); }
+    } else { sb_byte(b, c); jp_i += 1; }
+  }
+  return sb_done(b);
+}
+fn jp_value(depth) {
+  if (depth > 500) { jp_fail("слишком глубоко"); }
+  jp_ws();
+  if (jp_i >= jp_n) { jp_fail("неожиданный конец"); }
+  var c = ld8(jp_s + jp_i);
+  if (c == '"') { return jp_string(); }
+  if (c == '{') {
+    jp_i += 1; var d = dict_new(0); jp_ws();
+    if (jp_i < jp_n && ld8(jp_s + jp_i) == '}') { jp_i += 1; return d; }
+    while (1) {
+      jp_ws(); if (jp_i >= jp_n || ld8(jp_s + jp_i) != '"') { jp_fail("ожидался ключ в кавычках"); }
+      var k = jp_string(); jp_ws();
+      if (jp_i >= jp_n || ld8(jp_s + jp_i) != ':') { jp_fail("ожидалось «:»"); }
+      jp_i += 1;
+      var v = jp_value(depth + 1);
+      dict_set(d, k, v); jp_ws();
+      if (jp_i < jp_n && ld8(jp_s + jp_i) == ',') { jp_i += 1; continue; }
+      if (jp_i < jp_n && ld8(jp_s + jp_i) == '}') { jp_i += 1; return d; }
+      jp_fail("ожидалось «,» или «}»");
+    }
+  }
+  if (c == '[') {
+    jp_i += 1; var l = list_new(4); jp_ws();
+    if (jp_i < jp_n && ld8(jp_s + jp_i) == ']') { jp_i += 1; return l; }
+    while (1) {
+      var x = jp_value(depth + 1); list_push(l, x); jp_ws();
+      if (jp_i < jp_n && ld8(jp_s + jp_i) == ',') { jp_i += 1; continue; }
+      if (jp_i < jp_n && ld8(jp_s + jp_i) == ']') { jp_i += 1; return l; }
+      jp_fail("ожидалось «,» или «]»");
+    }
+  }
+  if (jp_n - jp_i >= 4 && memcmp(jp_s + jp_i, "true", 4) == 0) { jp_i += 4; return TRUEV; }
+  if (jp_n - jp_i >= 5 && memcmp(jp_s + jp_i, "false", 5) == 0) { jp_i += 5; return FALSEV; }
+  if (jp_n - jp_i >= 4 && memcmp(jp_s + jp_i, "null", 4) == 0) { jp_i += 4; return NUL; }
+  if (c == '-' || (c >= '0' && c <= '9')) {
+    var st = jp_i; if (c == '-') { jp_i += 1; }
+    if (jp_i >= jp_n || ld8(jp_s + jp_i) < '0' || ld8(jp_s + jp_i) > '9') { jp_fail("плохое число"); }
+    if (ld8(jp_s + jp_i) == '0') { jp_i += 1; } else { while (jp_i < jp_n && ld8(jp_s + jp_i) >= '0' && ld8(jp_s + jp_i) <= '9') { jp_i += 1; } }
+    if (jp_i < jp_n && ld8(jp_s + jp_i) == '.') { jp_i += 1; if (jp_i >= jp_n || ld8(jp_s + jp_i) < '0' || ld8(jp_s + jp_i) > '9') { jp_fail("плохое число"); } while (jp_i < jp_n && ld8(jp_s + jp_i) >= '0' && ld8(jp_s + jp_i) <= '9') { jp_i += 1; } }
+    if (jp_i < jp_n && (ld8(jp_s + jp_i) == 'e' || ld8(jp_s + jp_i) == 'E')) { jp_i += 1; if (jp_i < jp_n && (ld8(jp_s + jp_i) == '+' || ld8(jp_s + jp_i) == '-')) { jp_i += 1; } if (jp_i >= jp_n || ld8(jp_s + jp_i) < '0' || ld8(jp_s + jp_i) > '9') { jp_fail("плохое число"); } while (jp_i < jp_n && ld8(jp_s + jp_i) >= '0' && ld8(jp_s + jp_i) <= '9') { jp_i += 1; } }
+    var nb[8]; var len = jp_i - st; if (len > 60) { len = 60; }
+    memcpy(nb, jp_s + st, len); st8(nb + len, 0);
+    return strtod(nb, 0);
+  }
+  jp_fail("неожиданный символ");
+  return NUL;
+}
+fn b_iz_json(F, self, argc, argv) {
+  var t = A0(argc, argv);
+  need_str(t, "текст JSON");
+  var ss = jp_s; var sn = jp_n; var si = jp_i;
+  jp_s = (t & LOW48)->sp; jp_n = (t & LOW48)->blen; jp_i = 0;
+  var v = jp_value(0); jp_ws();
+  if (jp_i < jp_n) { jp_fail("лишние символы в конце"); }
+  jp_s = ss; jp_n = sn; jp_i = si;
+  return v;
+}

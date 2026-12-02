@@ -1,0 +1,262 @@
+// Шаблоны (регулярные выражения): небольшой движок с возвратами на кодовых точках,
+// поддерживает . [] [^] \d \w \s \D \W \S \b \B ^ $ | () (?:) * + ? {m,n} и ленивые *? +? ??
+global rx_code; global rx_n; global rx_cap; global rx_p; global rx_pn; global rx_i; global rx_ng; global rx_pat;
+global rx_S; global rx_N; global rx_caps[20]; global rx_end; global rx_depth;
+fn rx_bad() { rt_failf("неправильный шаблон «%s»", S(rx_pat), 0, 0); return 0; }
+fn rx_emit(op, x, y) {
+  if (rx_n >= rx_cap) { rx_cap = rx_cap * 2; rx_code = xrealloc(rx_code, rx_cap * 24); }
+  var c = rx_code + rx_n * 24; c[0] = op; c[1] = x; c[2] = y; rx_n += 1; return rx_n - 1;
+}
+fn rx_peek() { if (rx_i >= rx_pn) { return -1; } var o[1]; utf8_dec(rx_p, rx_pn, rx_i, o); return o[0]; }
+fn rx_next() { var o[1]; var k = utf8_dec(rx_p, rx_pn, rx_i, o); rx_i += k; return o[0]; }
+fn cls_new() { var c = xmalloc(8 * (2 + 2 * 300)); c[0] = 0; c[1] = 0; return c; }
+fn cls_add(c, lo, hi) { if (c[1] >= 300) { rx_bad(); } c[2 + 2 * c[1]] = lo; c[3 + 2 * c[1]] = hi; c[1] = c[1] + 1; return 0; }
+fn cls_esc(c, e) {
+  if (e == 'd') { cls_add(c, '0', '9'); return 1; }
+  if (e == 'w') { cls_add(c, 'a', 'z'); cls_add(c, 'A', 'Z'); cls_add(c, '0', '9'); cls_add(c, '_', '_'); return 1; }
+  if (e == 's') { cls_add(c, 9, 13); cls_add(c, 32, 32); cls_add(c, 0xA0, 0xA0); cls_add(c, 0x1680, 0x1680); cls_add(c, 0x2000, 0x200A); cls_add(c, 0x2028, 0x2029); cls_add(c, 0x202F, 0x202F); cls_add(c, 0x205F, 0x205F); cls_add(c, 0x3000, 0x3000); cls_add(c, 0xFEFF, 0xFEFF); return 1; }
+  return 0;
+}
+fn esc_char(e) {
+  if (e == 'n') { return 10; } if (e == 't') { return 9; } if (e == 'r') { return 13; } if (e == 'f') { return 12; } if (e == 'v') { return 11; } if (e == '0') { return 0; }
+  if ((e >= 'a' && e <= 'z') || (e >= 'A' && e <= 'Z') || (e >= '1' && e <= '9')) { if (e != 'u' && e != 'x' && e != 'c') { return -2; } return -3; }
+  return e;
+}
+fn rx_hex(k) { var r = 0; var i = 0; while (i < k) { var c = rx_next(); var d = 0; if (c >= '0' && c <= '9') { d = c - '0'; } else if (c >= 'a' && c <= 'f') { d = c - 'a' + 10; } else if (c >= 'A' && c <= 'F') { d = c - 'A' + 10; } else { rx_bad(); } r = r * 16 + d; i += 1; } return r; }
+fn rx_escval(e) {
+  var v = esc_char(e);
+  if (v == -3) {
+    if (e == 'u') { if (rx_peek() == '{') { rx_next(); var r = 0; while (rx_peek() != '}') { if (rx_peek() < 0) { rx_bad(); } rx_i -= 0; var c = rx_next(); var d = 0; if (c >= '0' && c <= '9') { d = c - '0'; } else if (c >= 'a' && c <= 'f') { d = c - 'a' + 10; } else if (c >= 'A' && c <= 'F') { d = c - 'A' + 10; } else { rx_bad(); } r = r * 16 + d; } rx_next(); return r; } return rx_hex(4); }
+    if (e == 'x') { return rx_hex(2); }
+    rx_bad();
+  }
+  if (v == -2) { rx_bad(); }
+  return v;
+}
+fn rx_class() {
+  var c = cls_new();
+  if (rx_peek() == '^') { rx_next(); c[0] = 1; }
+  var first = 1;
+  while (1) {
+    var ch = rx_peek();
+    if (ch < 0) { rx_bad(); }
+    if (ch == ']' && !first) { rx_next(); break; }
+    first = 0;
+    rx_next();
+    var lo = ch;
+    if (ch == '\\') {
+      var e = rx_next();
+      if (cls_esc(c, e)) { continue; }
+      if (e == 'D' || e == 'W' || e == 'S') { rx_bad(); }
+      if (e == 'b') { lo = 8; } else { lo = rx_escval(e); }
+    }
+    var hi = lo;
+    if (rx_peek() == '-' && rx_i + 1 < rx_pn && ld8(rx_p + rx_i + 1) != ']') {
+      rx_next(); var h = rx_next();
+      if (h == '\\') { var e2 = rx_next(); h = rx_escval(e2); }
+      hi = h; if (hi < lo) { rx_bad(); }
+    }
+    cls_add(c, lo, hi);
+  }
+  return rx_emit(3, c, 0);
+}
+fn rx_has_alt() {
+  var i = rx_i; var dep = 0; var inc = 0;
+  while (i < rx_pn) {
+    var c = ld8(rx_p + i);
+    if (c == '\\') { i += 2; continue; }
+    if (inc) { if (c == ']') { inc = 0; } i += 1; continue; }
+    if (c == '[') { inc = 1; } else if (c == '(') { dep += 1; } else if (c == ')') { if (dep == 0) { return 0; } dep -= 1; } else if (c == '|' && dep == 0) { return 1; }
+    i += 1;
+  }
+  return 0;
+}
+fn rx_atom() {
+  var c = rx_next();
+  if (c == '(') {
+    var g = -1;
+    if (rx_peek() == '?') { rx_next(); if (rx_peek() != ':') { rx_bad(); } rx_next(); }
+    else { rx_ng += 1; g = rx_ng; if (g < 10) { rx_emit(6, 2 * g, 0); } }
+    rx_alt();
+    if (rx_peek() != ')') { rx_bad(); }
+    rx_next();
+    if (g > 0 && g < 10) { rx_emit(6, 2 * g + 1, 0); }
+    return 0;
+  }
+  if (c == '[') { rx_class(); return 0; }
+  if (c == '.') { rx_emit(2, 0, 0); return 0; }
+  if (c == '^') { rx_emit(8, 0, 0); return 0; }
+  if (c == '$') { rx_emit(9, 0, 0); return 0; }
+  if (c == '*' || c == '+' || c == '?' || c == ')' || c == '{' || c == '}' || c == ']') { rx_bad(); }
+  if (c == '\\') {
+    if (rx_i >= rx_pn) { rx_bad(); }
+    var e = rx_next();
+    if (e == 'b') { rx_emit(10, 0, 0); return 0; }
+    if (e == 'B') { rx_emit(11, 0, 0); return 0; }
+    var k = cls_new();
+    if (cls_esc(k, e)) { rx_emit(3, k, 0); return 0; }
+    if (e == 'D' || e == 'W' || e == 'S') { cls_esc(k, e + 32); k[0] = 1; rx_emit(3, k, 0); return 0; }
+    free(k);
+    rx_emit(1, rx_escval(e), 0); return 0;
+  }
+  rx_emit(1, c, 0);
+  return 0;
+}
+fn rx_num() { var r = 0; var any = 0; while (rx_peek() >= '0' && rx_peek() <= '9') { r = r * 10 + rx_next() - '0'; any = 1; } if (!any) { return -1; } return r; }
+fn rx_piece() {
+  var as = rx_i; var cs = rx_n; var gs = rx_ng;
+  var ab = rx_peek() == '^' || rx_peek() == '$';
+  rx_atom();
+  var q = rx_peek(); var mn = 1; var mx = 1;
+  if (q == '*') { mn = 0; mx = -1; } else if (q == '+') { mn = 1; mx = -1; } else if (q == '?') { mn = 0; mx = 1; }
+  else if (q == '{') {
+    var save = rx_i; rx_next(); mn = rx_num();
+    if (mn < 0) { rx_i = save; return 0; }
+    mx = mn;
+    if (rx_peek() == ',') { rx_next(); mx = rx_num(); }
+    if (rx_peek() != '}') { rx_i = save; return 0; }
+    if (mx >= 0 && mx < mn) { rx_bad(); }
+    rx_i -= 0;
+  } else { return 0; }
+  rx_next();
+  var lazy = 0; if (rx_peek() == '?') { rx_next(); lazy = 1; }
+  if (ab) { rx_bad(); }
+  var after = rx_i; var gend = rx_ng;
+  rx_n = cs;
+  var k = 0;
+  while (k < mn) { rx_i = as; rx_ng = gs; rx_atom(); k += 1; }
+  if (mx < 0) {
+    var l1 = rx_emit(4, 0, 0);
+    rx_i = as; rx_ng = gs; rx_atom();
+    rx_emit(5, l1, 0);
+    var c1 = rx_code + l1 * 24; if (lazy) { c1[1] = rx_n; c1[2] = l1 + 1; } else { c1[1] = l1 + 1; c1[2] = rx_n; }
+  } else {
+    while (k < mx) {
+      var l2 = rx_emit(4, 0, 0);
+      rx_i = as; rx_ng = gs; rx_atom();
+      var c2 = rx_code + l2 * 24; if (lazy) { c2[1] = rx_n; c2[2] = l2 + 1; } else { c2[1] = l2 + 1; c2[2] = rx_n; }
+      k += 1;
+    }
+  }
+  rx_i = after; rx_ng = gend;
+  return 0;
+}
+fn rx_seq() { while (rx_i < rx_pn) { var c = rx_peek(); if (c == '|' || c == ')') { break; } rx_piece(); } return 0; }
+fn rx_alt() {
+  if (!rx_has_alt()) { rx_seq(); return 0; }
+  var fix[64]; var nf = 0;
+  while (1) {
+    var sp = rx_emit(4, 0, 0);
+    (rx_code + sp * 24)[1] = sp + 1;
+    rx_seq();
+    if (nf >= 64) { rx_bad(); }
+    fix[nf] = rx_emit(5, 0, 0); nf += 1;
+    (rx_code + sp * 24)[2] = rx_n;
+    if (rx_peek() != '|') { break; }
+    rx_next();
+    if (!rx_has_alt()) { rx_seq(); break; }
+  }
+  var i = 0; while (i < nf) { (rx_code + fix[i] * 24)[1] = rx_n; i += 1; }
+  return 0;
+}
+fn rx_compile(pat) {
+  need_str(pat, "шаблон");
+  rx_pat = pat; rx_p = (pat & LOW48)->sp; rx_pn = (pat & LOW48)->blen; rx_i = 0; rx_ng = 0;
+  rx_cap = 64; rx_n = 0; rx_code = xmalloc(rx_cap * 24);
+  rx_alt();
+  if (rx_i < rx_pn) { rx_bad(); }
+  rx_emit(7, 0, 0);
+  return 0;
+}
+fn rx_incls(c, ch) {
+  var n = c[1]; var i = 0; var in = 0;
+  while (i < n) { if (ch >= c[2 + 2 * i] && ch <= c[3 + 2 * i]) { in = 1; break; } i += 1; }
+  if (c[0]) { return !in; } return in;
+}
+fn rx_isw(sp) { if (sp < 0 || sp >= rx_N) { return 0; } var c = rx_S[sp]; return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'; }
+fn rx_bt(pc, sp) {
+  rx_depth += 1;
+  if (rx_depth > 2000000) { rt_fail("шаблон слишком сложный для этой строки"); }
+  while (1) {
+    var c = rx_code + pc * 24; var op = c[0];
+    if (op == 1) { if (sp < rx_N && rx_S[sp] == c[1]) { pc += 1; sp += 1; continue; } rx_depth -= 1; return 0; }
+    if (op == 2) { if (sp < rx_N) { var ch = rx_S[sp]; if (ch != 10 && ch != 13 && ch != 0x2028 && ch != 0x2029) { pc += 1; sp += 1; continue; } } rx_depth -= 1; return 0; }
+    if (op == 3) { if (sp < rx_N && rx_incls(c[1], rx_S[sp])) { pc += 1; sp += 1; continue; } rx_depth -= 1; return 0; }
+    if (op == 4) { if (rx_bt(c[1], sp)) { rx_depth -= 1; return 1; } pc = c[2]; continue; }
+    if (op == 5) { pc = c[1]; continue; }
+    if (op == 6) { var old = rx_caps[c[1]]; rx_caps[c[1]] = sp; if (rx_bt(pc + 1, sp)) { rx_depth -= 1; return 1; } rx_caps[c[1]] = old; rx_depth -= 1; return 0; }
+    if (op == 7) { rx_end = sp; rx_depth -= 1; return 1; }
+    if (op == 8) { if (sp == 0) { pc += 1; continue; } rx_depth -= 1; return 0; }
+    if (op == 9) { if (sp == rx_N) { pc += 1; continue; } rx_depth -= 1; return 0; }
+    if (op == 10 || op == 11) { var wb = rx_isw(sp - 1) != rx_isw(sp); if ((op == 10) == wb) { pc += 1; continue; } rx_depth -= 1; return 0; }
+    rx_depth -= 1; return 0;
+  }
+  return 0;
+}
+// подготовка строки: кодовые точки и байтовые смещения
+global rx_off;
+fn rx_subject(s) {
+  var p = s & LOW48; var n = p->blen; var sp = p->sp;
+  rx_S = xmalloc(8 * (n + 1)); rx_off = xmalloc(8 * (n + 2));
+  var i = 0; var k = 0; var o[1];
+  while (i < n) { rx_off[k] = i; i += utf8_dec(sp, n, i, o); rx_S[k] = o[0]; k += 1; }
+  rx_off[k] = n; rx_N = k;
+  return 0;
+}
+fn rx_search(from) {
+  var st = from;
+  while (st <= rx_N) {
+    var j = 0; while (j < 20) { rx_caps[j] = -1; j += 1; }
+    rx_depth = 0;
+    if (rx_bt(0, st)) { rx_caps[0] = st; rx_caps[1] = rx_end; return st; }
+    st += 1;
+  }
+  return -1;
+}
+fn rx_done() { free(rx_S); free(rx_off); free(rx_code); rx_code = 0; return 0; }
+fn rx_sub(s, a, b) { return strn((s & LOW48)->sp + rx_off[a], rx_off[b] - rx_off[a]); }
+fn m_s_match(F, self, argc, argv) {
+  rx_compile(ARG(argc, argv, 0)); rx_subject(self);
+  var r = rx_search(0); rx_done();
+  return BOOLV(r >= 0);
+}
+fn m_s_findall(F, self, argc, argv) {
+  rx_compile(ARG(argc, argv, 0)); rx_subject(self);
+  var l = list_new(4); var pos = 0;
+  while (pos <= rx_N) {
+    var st = rx_search(pos); if (st < 0) { break; }
+    var e = rx_end;
+    list_push(l, rx_sub(self, st, e));
+    if (e > st) { pos = e; } else { pos = e + 1; }
+  }
+  rx_done();
+  return l;
+}
+fn m_s_rxreplace(F, self, argc, argv) {
+  var pat = ARG(argc, argv, 0);
+  var rep = rt_show(ARG(argc, argv, 1));
+  rx_compile(pat); rx_subject(self);
+  var b = sb_new(); var pos = 0; var last = 0;
+  var rp = (rep & LOW48)->sp; var rn = (rep & LOW48)->blen; var sp = (self & LOW48)->sp;
+  while (pos <= rx_N) {
+    var st = rx_search(pos); if (st < 0) { break; }
+    var e = rx_end;
+    sb_add(b, sp + rx_off[last], rx_off[st] - rx_off[last]);
+    var i = 0;
+    while (i < rn) {
+      var c = ld8(rp + i);
+      if (c == '$' && i + 1 < rn) {
+        var d = ld8(rp + i + 1);
+        if (d == '$') { sb_byte(b, '$'); i += 2; continue; }
+        if (d == '&') { sb_add(b, sp + rx_off[st], rx_off[e] - rx_off[st]); i += 2; continue; }
+        if (d >= '1' && d <= '9' && d - '0' <= rx_ng) { var g = d - '0'; if (rx_caps[2 * g] >= 0 && rx_caps[2 * g + 1] >= 0) { sb_add(b, sp + rx_off[rx_caps[2 * g]], rx_off[rx_caps[2 * g + 1]] - rx_off[rx_caps[2 * g]]); } i += 2; continue; }
+      }
+      sb_byte(b, c); i += 1;
+    }
+    last = e;
+    if (e > st) { pos = e; } else { if (e < rx_N) { sb_add(b, sp + rx_off[e], rx_off[e + 1] - rx_off[e]); } pos = e + 1; last = pos; }
+  }
+  if (last <= rx_N) { sb_add(b, sp + rx_off[last], (self & LOW48)->blen - rx_off[last]); }
+  rx_done();
+  return sb_done(b);
+}
