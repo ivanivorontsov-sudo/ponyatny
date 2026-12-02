@@ -2,7 +2,7 @@
 
 Язык программирования на понятном русском. Есть настоящий компилятор в машинный код x86-64 (Windows `.exe` и Linux ELF без Node.js), компилятор в JavaScript, 3D-графика, песочница в браузере и переводчик с Python, JavaScript и C# и обратно.
 
-- Песочница: https://ponyatny.vercel.app
+- Песочница: https://ivanivorontsov-sudo.github.io/ponyatny/
 - Полный синтаксис и грамматика: [docs/СИНТАКСИС.md](docs/СИНТАКСИС.md)
 - Скачать компилятор: раздел Releases (`ponyatny.exe` для Windows, `ponyatny-linux` для Linux)
 
@@ -80,7 +80,7 @@ ponyatny перевести программа.pon --в python --латиниц�
 
 ## Песочница
 
-https://ponyatny.vercel.app собирается из папки `public/` (`vercel.json`: `npm run build:web`). Чтобы песочница обновлялась при каждом пуше в `main`, нужно одно из двух: подключить проект Vercel к этому репозиторию (Vercel → Project → Settings → Git) или добавить секреты `VERCEL_TOKEN`, `VERCEL_ORG_ID` и `VERCEL_PROJECT_ID` — тогда выложит workflow «Песочница на Vercel». Версия видна в заголовке страницы.
+https://ivanivorontsov-sudo.github.io/ponyatny/ собирается из папки `public/` (`npm run build:web`) и выкладывается workflow «Песочница на GitHub Pages» при каждом пуше в `main`. Секреты не нужны. Старый адрес ponyatny.vercel.app можно снова включить, если задать секреты `VERCEL_TOKEN`, `VERCEL_ORG_ID` и `VERCEL_PROJECT_ID` или подключить проект Vercel к репозиторию. Версия видна в заголовке страницы.
 
 ## Что нового в 2.6
 
