@@ -131,7 +131,7 @@ test("графика и игры: вызовы уходят в хост окна
 test("версия 2.8.0", () => {
   assert.equal(Y.VERSION, "2.8.0");
   assert.equal(require("../package.json").version, "2.8.0");
-  assert.match(cp.execFileSync(process.execPath, [CLI, "--version"], { encoding: "utf8" }), /2\.7\.0/);
+  assert.match(cp.execFileSync(process.execPath, [CLI, "--version"], { encoding: "utf8" }), /2\.8\.0/);
 });
 
 test("сборка под iOS: проект Xcode без ключей в файлах", () => {
