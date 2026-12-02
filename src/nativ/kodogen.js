@@ -478,7 +478,7 @@ function translate(program, opts) {
     if (cur.ret) v = typed(v, cur.ret.t, cur.ret.name, cur.ret.tb);
     else if (cur.fins.length) v = snap(v);
     runFins(0);
-    if (cur.kind === "main") { emit("rt_exit(0);"); return; }
+    if (cur.kind === "main") { emit("g2_main_loop();"); emit("rt_exit(0);"); return; }
     emit("rt_depth -= 1;");
     emit("return " + v + ";");
   }

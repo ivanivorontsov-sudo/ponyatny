@@ -101,18 +101,37 @@ test("Windows-сборка калькулятора под wine печатает
   assert.strictEqual(r.stdout.replace(/\r\n/g, "\n"), jsRun(f, CALC_IN).out);
 });
 
-test("неподдерживаемое в нативной сборке — понятная ошибка компиляции", { skip: !linux && "нужен Linux x86-64" }, () => {
-  const f = path.join(tmp, "gui.pon");
-  fs.writeFileSync(f, "окно(200, 100, \"x\")\n");
-  const r = cp.spawnSync(process.execPath, [CLI, "собрать", f, "--нативно", "--выход", path.join(tmp, "gui")], { encoding: "utf8" });
+test("функции телефона в нативной сборке — понятная ошибка компиляции", { skip: !linux && "нужен Linux x86-64" }, () => {
+  const f = path.join(tmp, "tel.pon");
+  fs.writeFileSync(f, "уведомление(\"x\")\n");
+  const r = cp.spawnSync(process.execPath, [CLI, "собрать", f, "--нативно", "--выход", path.join(tmp, "tel")], { encoding: "utf8" });
   assert.strictEqual(r.status, 1);
   assert.match(r.stdout + r.stderr, /Ошибка нативной сборки/);
 });
 
-test("3D-функции без окна в обычном запуске дают понятную ошибку", () => {
-  const f = path.join(tmp, "g3.pon");
-  fs.writeFileSync(f, "г3_окно(100, 100)\n");
-  assert.match(jsRun(f).out, /3D работает в песочнице/);
+const xvfb = linux && has("xvfb-run") && cp.spawnSync("sh", ["-c", "ldconfig -p 2>/dev/null | grep -q libSDL2-2.0.so.0 || ls /usr/lib/x86_64-linux-gnu/libSDL2-2.0.so.0"], { encoding: "utf8" }).status === 0;
+function snapshot(file, viaRun) {
+  const shot = path.join(tmp, path.basename(file, ".pon") + (viaRun ? "-run" : "") + ".bmp");
+  const env = Object.assign({}, process.env, { PONYATNY_SNIMOK: shot });
+  delete env.DISPLAY;
+  const cmd = viaRun ? [process.execPath, CLI, "запустить", file] : [build(file)];
+  const r = cp.spawnSync("xvfb-run", ["-a", "-s", "-screen 0 1024x768x24"].concat(cmd), { cwd: tmp, env, encoding: "utf8", timeout: 60000 });
+  assert.strictEqual(r.status, 0, r.stdout + r.stderr);
+  const b = fs.readFileSync(shot);
+  assert.strictEqual(b.toString("latin1", 0, 2), "BM");
+  return { w: b.readInt32LE(18), h: Math.abs(b.readInt32LE(22)), out: r.stdout };
+}
+
+test("2D-окна нативно: игра и окно с кнопками рисуют кадр (Xvfb + SDL2)", { skip: !xvfb && "нужны xvfb-run и SDL2" }, () => {
+  assert.deepStrictEqual(snapshot(path.join(ROOT, "primery", "lovec2d.pon")).w, 480);
+  const s = snapshot(path.join(ROOT, "primery", "svetofor.pon"));
+  assert.ok(s.w === 480 && s.h > 300, JSON.stringify(s));
+});
+
+test("«запустить» программу с окнами — прозрачно через нативную сборку", { skip: !xvfb && "нужны xvfb-run и SDL2" }, () => {
+  const s = snapshot(path.join(ROOT, "primery", "okno.pon"), true);
+  assert.match(s.out, /Введите два числа/);
+  assert.strictEqual(s.w, 480);
 });
 
 test("стд/3д: матрицы и загрузчик .obj считаются одинаково в JS и нативно", { skip: !linux && "нужен Linux x86-64" }, () => {

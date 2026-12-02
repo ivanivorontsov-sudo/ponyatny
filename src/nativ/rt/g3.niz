@@ -169,10 +169,7 @@ fn b_g3_tekstura(F, self, argc, argv) {
 fn b_g3_tekstura_fajl(F, self, argc, argv) {
   g3_need();
   var p = need_str(A0(argc, argv), "путь к картинке");
-  var rw = ccall(g3_f[13], "i,i->i", S(p), "rb");
-  if (!rw) { rt_failf("не удалось открыть картинку «%s»", S(p), 0, 0); }
-  var s = ccall(g3_f[17], "i,i32->i", rw, 1);
-  if (!s) { rt_failf("не удалось прочитать «%s» — в нативной сборке поддерживаются картинки BMP", S(p), 0, 0); }
+  var s = g2_need_img(S(p));
   var c = ccall(g3_f[18], "i,u32,u32->i", s, 0x16762004, 0); ccall(g3_f[16], "i->v", s);
   if (!c) { rt_fail("не удалось преобразовать картинку"); }
   var w = lds32(c + 16); var h = lds32(c + 20); var pitch = lds32(c + 24); var px = ld(c + 32);

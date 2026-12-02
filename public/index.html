@@ -45,7 +45,7 @@ textarea.src{width:100%;height:24vh;font:14px/1.4 ui-monospace,Consolas,monospac
 </style>
 <style id="ai-management-disclosure-style">.ai-management-disclosure{position:relative;z-index:1000;width:100%;margin:0;padding:9px clamp(14px,2.4vw,28px);box-sizing:border-box;border-top:3px solid #bd7a3a;border-bottom:1px solid color-mix(in srgb,CanvasText 18%,transparent);background:color-mix(in srgb,Canvas 95%,#bd7a3a 5%);color:CanvasText;font:500 13px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;text-align:center}.ai-management-disclosure strong{font-weight:800}@media(min-width:900px){.ai-management-disclosure{font-size:13.5px}}@media(prefers-reduced-motion:reduce){.ai-management-disclosure{scroll-behavior:auto}}</style></head>
 <body><div id="ai-management-disclosure" class="ai-management-disclosure" role="note"><strong>Управление сайтом:</strong> этот сайт управляется ИИ-агентами по моим запросам. Я задаю задачи, но не контролирую каждый шаг ИИ и не могу проверить все его действия и изменения. Возможны ошибки, неточности и сбои; важную информацию проверяйте самостоятельно.</div>
-<header><h1>Понятный <span id="ver"></span></h1><p>Язык программирования на понятном русском. Пиши код слева, жми «Запустить» (Ctrl+Enter). <a href="https://github.com/ivanivorontsov-sudo/ponyatny/blob/main/docs/%D0%A1%D0%98%D0%9D%D0%A2%D0%90%D0%9A%D0%A1%D0%98%D0%A1.md" target="_blank">Синтаксис</a> · <a href="https://github.com/ivanivorontsov-sudo/ponyatny/releases/latest" target="_blank">Скачать компилятор 2.8</a> (Windows, Linux; <code>собрать файл.pon --нативно</code> — настоящий .exe/ELF без Node) · Новое: 3D (<code>подключи "стд/3д"</code>) — откройте пример «3D: куб».</p></header>
+<header><h1>Понятный <span id="ver"></span></h1><p>Язык программирования на понятном русском. Пиши код слева, жми «Запустить» (Ctrl+Enter). <a href="https://github.com/ivanivorontsov-sudo/ponyatny/blob/main/docs/%D0%A1%D0%98%D0%9D%D0%A2%D0%90%D0%9A%D0%A1%D0%98%D0%A1.md" target="_blank">Синтаксис</a> · <a href="https://github.com/ivanivorontsov-sudo/ponyatny/releases/latest" target="_blank">Скачать компилятор 2.9</a> (Windows, Linux; <code>собрать файл.pon --нативно</code> — настоящий .exe/ELF без Node; окна и 3D работают и в собранных программах) · 3D: <code>подключи "стд/3д"</code>, пример «3D: куб».</p></header>
 <main>
 <section>
 <div class="bar">
@@ -109,6 +109,8 @@ const EXAMPLES = [
   ["kvant.pon", "Квантовые вычисления (2.7)"],
   ["kub3d.pon", "3D: вращающийся куб (2.8)"],
   ["scena3d.pon", "3D: сцена с камерой (2.8)"],
+  ["lovec2d.pon", "2D-игра «Ловец звёзд» (2.9)"],
+  ["svetofor.pon", "Окно с кнопками: светофор (2.9)"],
   ["perenos.pon", "Перенос строк (2.7)"],
   ["shutki27.pon", "Шуточные операторы (2.7)"],
 ];
