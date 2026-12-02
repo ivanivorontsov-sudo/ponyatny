@@ -5,7 +5,7 @@ const { translate, NativeError } = require("./kodogen");
 const { compileNiz, NizError } = require("./niz");
 const { writeElf, writePe } = require("./obraz");
 
-const RT_FILES = ["core", "ops", "obj", "methods", "builtins", "extras", "json", "regex", "ffi", "g3", "os"];
+const RT_FILES = ["core", "ops", "obj", "methods", "builtins", "extras", "json", "regex", "ffi", "g3", "shrift", "g2", "os"];
 let RT = null;
 function runtimeSources() {
   if (RT) return RT;
@@ -30,4 +30,16 @@ function buildNative(program, opts) {
   return target === "windows" ? writePe(img, { gui: !!opts.gui }) : writeElf(img);
 }
 
-module.exports = { buildNative, translate, NativeError, NizError, RT_FILES };
+const WINDOW_FNS = new Set(["окно", "залей", "прямоугольник", "круг", "линия", "рисуй_текст", "картинка", "каждый_кадр", "клавиша", "мышь", "при_клике", "при_клавише", "стоп_игра", "кнопка", "надпись", "поле_ввода", "значение_поля", "задай_текст", "пищи", "ширина_экрана", "высота_экрана"]);
+function usesWindows(program) {
+  const seen = new Set();
+  const walk = (n) => {
+    if (!n || typeof n !== "object" || seen.has(n)) return false;
+    seen.add(n);
+    if (n.k === "name" && n.ref === "builtin" && typeof n.name === "string" && (WINDOW_FNS.has(n.name) || n.name.startsWith("г3_"))) return true;
+    for (const k in n) { const v = n[k]; if (v && typeof v === "object" && walk(v)) return true; }
+    return false;
+  };
+  return walk(program);
+}
+module.exports = { usesWindows, buildNative, translate, NativeError, NizError, RT_FILES };

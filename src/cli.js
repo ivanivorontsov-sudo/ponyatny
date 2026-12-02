@@ -124,7 +124,30 @@ function safeTarget(target, protect) {
   return target;
 }
 
+function nativeHost() {
+  if (process.arch !== "x64") return null;
+  return process.platform === "win32" ? "windows" : process.platform === "linux" ? "linux" : null;
+}
+function windowProgram(file) {
+  if (!nativeHost()) return false;
+  try {
+    const full = path.resolve(file);
+    const program = Y.frontend(readSource(file), { file: full, resolve: resolver(full), warn: () => {} });
+    return require("./nativ/index.js").usesWindows(program);
+  } catch (e) { return false; }
+}
+function runNative(file) {
+  const os = require("os"), cp = require("child_process");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ponyatny-"));
+  const bin = path.join(dir, path.basename(file).replace(/\.pon$/i, "") + (nativeHost() === "windows" ? ".exe" : ""));
+  cmdBuildNative(file, { target: nativeHost(), out: bin, quiet: true });
+  const r = cp.spawnSync(bin, process.argv.slice(4), { stdio: "inherit", cwd: process.cwd() });
+  try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) {}
+  if (r.error) { errOut("Ошибка запуска окна: " + r.error.message); process.exit(1); }
+  process.exit(r.status === null ? 1 : r.status);
+}
 function cmdRun(file) {
+  if (windowProgram(file)) return runNative(file);
   const js = compileFile(file);
   runPayload(Y.standalone(js));
 }
@@ -177,12 +200,17 @@ function cmdBuildNative(file, flags) {
   safeTarget(out2, [[file, "файлом программы"], [process.execPath, "самим компилятором"]]);
   fs.writeFileSync(out2, bin);
   try { fs.chmodSync(out2, 0o755); } catch (e) {}
-  out("Готово: " + out2 + " (машинный код x86-64, " + (tmap[target] === "windows" ? "Windows" : "Linux") + ", " + Math.max(1, Math.round(bin.length / 1024)) + " КБ, без Node.js)");
+  if (!flags.quiet) out("Готово: " + out2 + " (машинный код x86-64, " + (tmap[target] === "windows" ? "Windows" : "Linux") + ", " + Math.max(1, Math.round(bin.length / 1024)) + " КБ, без Node.js)");
 }
 
 function cmdBuild(file, flags) {
   if (flags.ios) return cmdBuildIos(file, flags);
   if (flags.native) return cmdBuildNative(file, flags);
+  if (windowProgram(file)) {
+    out("В программе есть окна или 3D — собираю её в машинный код (как с --нативно), Node.js внутри не нужен.");
+    if (!flags.target && flags.base) flags.target = /\.exe$/i.test(flags.base) ? "windows" : "linux";
+    return cmdBuildNative(file, flags);
+  }
   const js = Y.standalone(compileFile(file, flags));
   let base = flags.base;
   if (!base) {

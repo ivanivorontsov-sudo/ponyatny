@@ -172,6 +172,7 @@ fn rt_entry2() {
   rt_color = isatty(1) != 0;
   rt_init();
   prog_main();
+  g2_main_loop();
   rt_exit(0);
   return 0;
 }

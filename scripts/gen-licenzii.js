@@ -31,6 +31,11 @@ const text = [
   "SDL2 — не входит в «Понятный»: нативные 3D-программы загружают системную библиотеку SDL2 (Linux) или SDL2.dll рядом с программой (Windows) — zlib License:",
   read("licenses/SDL2-zlib-LICENSE.txt"),
   "",
+  "Шрифт окон нативной сборки — часть GNU Unifont 15.1.05 (335 знаков 8×16) — SIL Open Font License 1.1:",
+  read("licenses/unifont-OFL.txt"),
+  "",
+  "SDL2_image — не входит в «Понятный»: если установлена в системе, нативные окна читают через неё PNG и JPG — zlib License (текст тот же, что у SDL2).",
+  "",
   "Нативная сборка (--нативно) — собственный кодогенератор x86-64 и компоновщик ELF/PE. Готовые программы динамически подключают системную библиотеку C: glibc (LGPL 2.1+, Linux) или msvcrt.dll/kernel32.dll (Windows). Они не входят в программу и не копируются. OpenGL — системный драйвер (например, Mesa, лицензия MIT).",
 ].join("\n");
 fs.writeFileSync(path.join(root, "src", "licenzii.js"), "module.exports = " + JSON.stringify(text) + ";\n");

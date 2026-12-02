@@ -1,0 +1,447 @@
+// 2D-окна, графика и элементы интерфейса для нативной сборки: тот же набор функций, что в src/grafika.js,
+// поверх SDL2 (рисование через SDL_Renderer). Текст — встроенный шрифт 8×16 (shrift.niz, GNU Unifont).
+// Картинки: PNG/JPG через SDL2_image, если она есть в системе, иначе BMP средствами SDL2.
+global g2_on; global g2_win; global g2_ren; global g2_canvas; global g2_cw; global g2_ch; global g2_ww; global g2_wh;
+global g2_title; global g2_font; global g2_f[48]; global g2_img; global g2_audio;
+global g2_vals[8];   // 0 функция кадра, 1 обработчики клика, 2 обработчики клавиш, 3 элементы, 4 картинки, 5 нажатые клавиши
+extern getenv(i) -> i;
+global g2_stopped; global g2_mx; global g2_my; global g2_md; global g2_focus; global g2_dirty;
+global gr_lo[32]; global gr_hi[32]; global gr_base[32]; global gr_n;
+fn g2_sym(i, name) { var p = os_dlsym(g3_sdl, name); if (p == 0) { rt_failf("в библиотеке SDL2 нет функции «%s» (нужна SDL2 2.0.18 или новее)", name, 0, 0); } g2_f[i] = p; return 0; }
+fn g2_vals_init() {
+  if (g2_vals[1]) { return 0; }
+  g2_vals[0] = NUL; g2_vals[6] = NUL; g2_vals[7] = NUL; g2_vals[1] = list_new(4); g2_vals[2] = list_new(4); g2_vals[3] = list_new(8); g2_vals[4] = list_new(4); g2_vals[5] = list_new(8);
+  gc_root(&g2_vals, 8);
+  return 0;
+}
+fn g2_init() {
+  if (g2_on) { return 0; }
+  if (g3_win) { rt_fail("в одной программе нельзя смешивать 2D-окно и 3D-окно (г3_окно)"); }
+  g2_vals_init();
+  if (!g3_sdl) { g3_load_sdl(); }
+  if (ccall(g3_f[1], "u32->i32", 0x20) != 0) { rt_failf("SDL не запустился: %s", ccall(g3_f[11], "->i"), 0, 0); }
+  g2_sym(0, "SDL_CreateRenderer"); g2_sym(1, "SDL_SetRenderDrawColor"); g2_sym(2, "SDL_RenderClear"); g2_sym(3, "SDL_RenderFillRectF");
+  g2_sym(4, "SDL_RenderDrawRectF"); g2_sym(5, "SDL_RenderDrawLineF"); g2_sym(6, "SDL_RenderPresent"); g2_sym(7, "SDL_CreateTexture");
+  g2_sym(8, "SDL_SetRenderTarget"); g2_sym(9, "SDL_RenderCopyF"); g2_sym(10, "SDL_CreateTextureFromSurface"); g2_sym(11, "SDL_SetTextureColorMod");
+  g2_sym(12, "SDL_SetTextureBlendMode"); g2_sym(13, "SDL_SetRenderDrawBlendMode"); g2_sym(14, "SDL_SetWindowSize"); g2_sym(15, "SDL_StartTextInput");
+  g2_sym(16, "SDL_Delay"); g2_sym(17, "SDL_QueryTexture"); g2_sym(18, "SDL_SetTextureAlphaMod"); g2_sym(19, "SDL_SetWindowTitle");
+  g2_sym(20, "SDL_InitSubSystem"); g2_sym(21, "SDL_OpenAudioDevice"); g2_sym(22, "SDL_PauseAudioDevice"); g2_sym(23, "SDL_QueueAudio");
+  g2_sym(24, "SDL_RenderReadPixels"); g2_sym(25, "SDL_GetQueuedAudioSize");
+  var t = g2_title; if (!t) { t = "Понятный"; }
+  g2_ww = g2_cw; g2_wh = g2_ch; if (g2_ww < 1) { g2_ww = 480; } if (g2_wh < 1) { g2_wh = 120; }
+  g2_win = ccall(g3_f[3], "i,i32,i32,i32,i32,u32->i", t, 0x2FFF0000, 0x2FFF0000, g2_ww, g2_wh, 0x4);
+  if (!g2_win) { rt_failf("не удалось открыть окно: %s", ccall(g3_f[11], "->i"), 0, 0); }
+  g2_ren = ccall(g2_f[0], "i,i32,u32->i", g2_win, -1, 0x2 | 0x8);
+  if (!g2_ren) { g2_ren = ccall(g2_f[0], "i,i32,u32->i", g2_win, -1, 0x1 | 0x8); }
+  if (!g2_ren) { rt_failf("не удалось начать рисование: %s", ccall(g3_f[11], "->i"), 0, 0); }
+  ccall(g2_f[13], "i,i32->i32", g2_ren, 1);
+  g2_font_init();
+  g2_on = 1; g2_focus = 0; g2_dirty = 1;
+  if (g2_cw > 0) { g2_make_canvas(); }
+  ccall(g2_f[15], "->v");
+  return 0;
+}
+fn g2_make_canvas() {
+  g2_canvas = ccall(g2_f[7], "i,u32,i32,i32,i32->i", g2_ren, 0x16362004, 2, g2_cw, g2_ch);
+  if (!g2_canvas) { rt_failf("не удалось создать холст: %s", ccall(g3_f[11], "->i"), 0, 0); }
+  ccall(g2_f[12], "i,i32->i32", g2_canvas, 1);
+  ccall(g2_f[8], "i,i->i32", g2_ren, g2_canvas);
+  ccall(g2_f[1], "i,u8,u8,u8,u8->i32", g2_ren, 0, 0, 0, 255); ccall(g2_f[2], "i->i32", g2_ren);
+  return 0;
+}
+fn g2_canvas_need() {
+  if (g2_cw == 0) { g2_cw = 640; g2_ch = 480; if (g2_on) { g2_make_canvas(); g2_dirty = 1; } }
+  g2_init();
+  return 0;
+}
+fn hexv(c) { if (c >= '0' && c <= '9') { return c - '0'; } if (c >= 'a' && c <= 'f') { return c - 'a' + 10; } if (c >= 'A' && c <= 'F') { return c - 'A' + 10; } return 0; }
+fn g2_font_init() {
+  var rs = font_ranges(); var n = strlen(rs); var i = 0; var base = 0; gr_n = 0;
+  while (i < n) {
+    var lo = 0; var hi = 0;
+    while (i < n && ld8(rs + i) != ',') { lo = lo * 16 + hexv(ld8(rs + i)); i += 1; } i += 1;
+    while (i < n && ld8(rs + i) != ';') { hi = hi * 16 + hexv(ld8(rs + i)); i += 1; } i += 1;
+    gr_lo[gr_n] = lo; gr_hi[gr_n] = hi; gr_base[gr_n] = base; base += hi - lo + 1; gr_n += 1;
+  }
+  var cnt = font_count(); var w = cnt * 8; var px = calloc(w * 16 * 4, 1); var hx = font_hex(); var g = 0;
+  while (g < cnt) {
+    var row = 0;
+    while (row < 16) {
+      var b = hexv(ld8(hx + g * 32 + row * 2)) * 16 + hexv(ld8(hx + g * 32 + row * 2 + 1)); var bit = 0;
+      while (bit < 8) { if (b & (0x80 >> bit)) { st32(px + ((row * w) + g * 8 + bit) * 4, 0xFFFFFFFF); } bit += 1; }
+      row += 1;
+    }
+    g += 1;
+  }
+  var s = ccall(g3_f[15], "i,i32,i32,i32,i32,u32,u32,u32,u32->i", px, w, 16, 32, w * 4, 0xFF, 0xFF00, 0xFF0000, 0xFF000000);
+  g2_font = ccall(g2_f[10], "i,i->i", g2_ren, s);
+  ccall(g3_f[16], "i->v", s); free(px);
+  ccall(g2_f[12], "i,i32->i32", g2_font, 1);
+  return 0;
+}
+fn g2_glyph(cp) {
+  var i = 0; while (i < gr_n) { if (cp >= gr_lo[i] && cp <= gr_hi[i]) { return gr_base[i] + cp - gr_lo[i]; } i += 1; }
+  if (cp == 0x401) { return g2_glyph(0x415); } if (cp == 0x451) { return g2_glyph(0x435); }
+  return g2_glyph('?');
+}
+fn g2_cplen(s) { var n = strlen(s); var i = 0; var c = 0; var o[1]; while (i < n) { i += utf8_dec(s, n, i, o); c += 1; } return c; }
+// текст в текущую цель рисования; размер — высота в пикселях
+fn g2_text(x, y, s, r, g, b, size) {
+  var n = strlen(s); var i = 0; var o[1]; var src[2]; var dst[2];
+  var sc = fdiv(size, 16.0); var cx = x;
+  ccall(g2_f[11], "i,u8,u8,u8->i32", g2_font, r, g, b);
+  while (i < n) {
+    i += utf8_dec(s, n, i, o);
+    if (o[0] == 10) { y = fadd(y, size); cx = x; continue; }
+    var gi = g2_glyph(o[0]);
+    st32(src, gi * 8); st32(src + 4, 0); st32(src + 8, 8); st32(src + 12, 16);
+    st32(dst, f2f32(cx)); st32(dst + 4, f2f32(y)); st32(dst + 8, f2f32(fmul(8.0, sc))); st32(dst + 12, f2f32(size));
+    ccall(g2_f[9], "i,i,i,i->i32", g2_ren, g2_font, src, dst);
+    cx = fadd(cx, fmul(8.0, sc));
+  }
+  return 0;
+}
+// ---- цвета ----
+global g2_r; global g2_g; global g2_b;
+fn g2_named(n) {
+  var t = n;
+  if (str_eqc(t, "красный")) { return 0xe53935; } if (str_eqc(t, "зелёный") || str_eqc(t, "зеленый")) { return 0x43a047; }
+  if (str_eqc(t, "синий")) { return 0x1e88e5; } if (str_eqc(t, "голубой")) { return 0x4fc3f7; } if (str_eqc(t, "жёлтый") || str_eqc(t, "желтый")) { return 0xfdd835; }
+  if (str_eqc(t, "оранжевый")) { return 0xfb8c00; } if (str_eqc(t, "фиолетовый")) { return 0x8e24aa; } if (str_eqc(t, "розовый")) { return 0xec407a; }
+  if (str_eqc(t, "белый")) { return 0xffffff; } if (str_eqc(t, "чёрный") || str_eqc(t, "черный")) { return 0; } if (str_eqc(t, "серый")) { return 0x9e9e9e; }
+  if (str_eqc(t, "коричневый")) { return 0x6d4c41; } if (str_eqc(t, "бирюзовый")) { return 0x26a69a; } if (str_eqc(t, "золотой")) { return 0xffd54f; }
+  if (str_eqc(t, "небесный")) { return 0x87ceeb; } if (str_eqc(t, "прозрачный")) { return -1; }
+  if (str_eqc(t, "white")) { return 0xffffff; } if (str_eqc(t, "black")) { return 0; } if (str_eqc(t, "red")) { return 0xff0000; } if (str_eqc(t, "green")) { return 0x008000; }
+  if (str_eqc(t, "blue")) { return 0x0000ff; } if (str_eqc(t, "yellow")) { return 0xffff00; } if (str_eqc(t, "gray") || str_eqc(t, "grey")) { return 0x808080; }
+  return -2;
+}
+// разобрать цвет в g2_r/g/b; 0 — прозрачный (ничего не рисовать)
+fn g2_color(v, def) {
+  var c = def;
+  if (!ISNIL(v) && v != UNDEF) {
+    var tt[1]; tt[0] = rt_show(v); var lo = b_malenkimi(0, UNDEF, 1, tt);
+    var s = S(lo); var n = strlen(s);
+    if (n > 0 && ld8(s) == '#') {
+      if (n == 4) { c = hexv(ld8(s + 1)) * 0x110000 + hexv(ld8(s + 2)) * 0x1100 + hexv(ld8(s + 3)) * 0x11; }
+      else if (n >= 7) { c = 0; var i = 1; while (i < 7) { c = c * 16 + hexv(ld8(s + i)); i += 1; } }
+    } else { var k = g2_named(lo); if (k == -1) { return 0; } if (k >= 0) { c = k; } }
+  }
+  g2_r = (c >> 16) & 255; g2_g = (c >> 8) & 255; g2_b = c & 255;
+  ccall(g2_f[1], "i,u8,u8,u8,u8->i32", g2_ren, g2_r, g2_g, g2_b, 255);
+  return 1;
+}
+fn NF(v, what) { return rt_num(v, what); }
+fn OPT(argc, argv, i) { var v = ARG(argc, argv, i); return v; }
+// ---- функции языка ----
+fn b_okno(F, self, argc, argv) {
+  var t = ARG(argc, argv, 0); var w = ARG(argc, argv, 1); var h = ARG(argc, argv, 2);
+  if (isnum(t)) { h = w; w = t; t = UNDEF; }
+  var wi = 640; var hi = 480; if (!ISNIL(w) && w != UNDEF) { wi = NI(w, "ширина"); } if (!ISNIL(h) && h != UNDEF) { hi = NI(h, "высота"); }
+  if (wi < 1 || hi < 1 || wi > 8192 || hi > 8192) { rt_fail("размер окна должен быть от 1 до 8192 точек"); }
+  if (!ISNIL(t) && t != UNDEF) { var ts = rt_show(t); g2_vals_init(); g2_vals[6] = ts; g2_title = S(ts); if (g2_on) { ccall(g2_f[19], "i,i->v", g2_win, g2_title); } }
+  if (g2_cw == 0) { g2_cw = wi; g2_ch = hi; if (g2_on) { g2_make_canvas(); g2_dirty = 1; } }
+  g2_init();
+  return NUL;
+}
+fn b_zalej(F, self, argc, argv) { g2_canvas_need(); if (g2_color(A0(argc, argv), 0)) { ccall(g2_f[2], "i->i32", g2_ren); } return NUL; }
+fn g2_frect(x, y, w, h, fill) {
+  var r[2]; st32(r, f2f32(x)); st32(r + 4, f2f32(y)); st32(r + 8, f2f32(w)); st32(r + 12, f2f32(h));
+  if (fill) { ccall(g2_f[3], "i,i->i32", g2_ren, r); } else { ccall(g2_f[4], "i,i->i32", g2_ren, r); }
+  return 0;
+}
+fn b_pryamougolnik(F, self, argc, argv) {
+  g2_canvas_need();
+  var x = NF(A0(argc, argv), "x"); var y = NF(ARG(argc, argv, 1), "y"); var w = NF(ARG(argc, argv, 2), "ширина"); var h = NF(ARG(argc, argv, 3), "высота");
+  if (g2_color(ARG(argc, argv, 4), 0xffffff)) { g2_frect(x, y, w, h, ARG(argc, argv, 5) != FALSEV); }
+  return NUL;
+}
+fn g2_line(x1, y1, x2, y2) { ccall(g2_f[5], "i,f32,f32,f32,f32->i32", g2_ren, x1, y1, x2, y2); return 0; }
+fn b_krug(F, self, argc, argv) {
+  g2_canvas_need();
+  var x = NF(A0(argc, argv), "x"); var y = NF(ARG(argc, argv, 1), "y"); var r = NF(ARG(argc, argv, 2), "радиус");
+  if (flt(r, 0.0)) { r = 0.0; }
+  if (!g2_color(ARG(argc, argv, 3), 0xffffff)) { return NUL; }
+  if (ARG(argc, argv, 4) == FALSEV) {
+    var n = 48; var i = 0; var px = fadd(x, r); var py = y;
+    while (i < n) {
+      i += 1; var a = fdiv(fmul(6.283185307179586, i2f(i)), i2f(n));
+      var nx = fadd(x, fmul(r, cos(a))); var ny = fadd(y, fmul(r, sin(a)));
+      g2_line(px, py, nx, ny); px = nx; py = ny;
+    }
+    return NUL;
+  }
+  var ri = f2i(fceil(r)); var dy = -ri;
+  while (dy <= ri) {
+    var d = i2f(dy); var q = fsub(fmul(r, r), fmul(d, d));
+    if (fge(q, 0.0)) { var hw = fsqrt(q); g2_frect(fsub(x, hw), fadd(y, d), fmul(2.0, hw), 1.0, 1); }
+    dy += 1;
+  }
+  return NUL;
+}
+fn b_liniya(F, self, argc, argv) {
+  g2_canvas_need();
+  var x1 = NF(A0(argc, argv), "x1"); var y1 = NF(ARG(argc, argv, 1), "y1"); var x2 = NF(ARG(argc, argv, 2), "x2"); var y2 = NF(ARG(argc, argv, 3), "y2");
+  if (!g2_color(ARG(argc, argv, 4), 0xffffff)) { return NUL; }
+  var wv = ARG(argc, argv, 5); var w = 1.0; if (isnum(wv)) { w = wv; }
+  if (fle(w, 1.0)) { g2_line(x1, y1, x2, y2); return NUL; }
+  var dx = fsub(x2, x1); var dy = fsub(y2, y1); var len = fsqrt(fadd(fmul(dx, dx), fmul(dy, dy)));
+  if (feq(len, 0.0)) { return NUL; }
+  var nx = fdiv(fmul(-1.0, dy), len); var ny = fdiv(dx, len);
+  var k = f2i(fceil(w)); var i = 0;
+  while (i < k) { var o = fsub(fmul(i2f(i), fdiv(w, i2f(k))), fdiv(w, 2.0)); g2_line(fadd(x1, fmul(nx, o)), fadd(y1, fmul(ny, o)), fadd(x2, fmul(nx, o)), fadd(y2, fmul(ny, o))); i += 1; }
+  return NUL;
+}
+fn b_risuj_tekst(F, self, argc, argv) {
+  g2_canvas_need();
+  var x = NF(A0(argc, argv), "x"); var y = NF(ARG(argc, argv, 1), "y"); var t = rt_show(ARG(argc, argv, 2));
+  var sz = ARG(argc, argv, 4); var size = 16.0; if (isnum(sz) && fgt(sz, 0.0)) { size = sz; }
+  if (!g2_color(ARG(argc, argv, 3), 0xffffff)) { return NUL; }
+  g2_text(x, y, S(t), g2_r, g2_g, g2_b, size);
+  return NUL;
+}
+// загрузка картинки: SDL2_image (PNG, JPG …), если есть в системе, иначе BMP
+fn g2_load_surface(path) {
+  if (!g2_img) {
+    if (WINDOWS) { g2_img = os_dlopen("SDL2_image.dll"); } else { g2_img = os_dlopen("libSDL2_image-2.0.so.0"); if (!g2_img) { g2_img = os_dlopen("libSDL2_image.so"); } }
+    if (!g2_img) { g2_img = -1; }
+  }
+  if (g2_img != -1) { var f = os_dlsym(g2_img, "IMG_Load"); if (f) { var s = ccall(f, "i->i", path); if (s) { return s; } } }
+  var rw = ccall(g3_f[13], "i,i->i", path, "rb");
+  if (!rw) { return 0; }
+  return ccall(g3_f[17], "i,i32->i", rw, 1);
+}
+fn g2_need_img(path) {
+  var s = g2_load_surface(path);
+  if (!s) {
+    if (g2_img == -1) { rt_failf("не удалось загрузить картинку «%s». Без библиотеки SDL2_image читаются только BMP; для PNG и JPG установите SDL2_image (Linux: пакет libsdl2-image-2.0-0, Windows: SDL2_image.dll рядом с программой)", path, 0, 0); }
+    rt_failf("не удалось загрузить картинку «%s»", path, 0, 0);
+  }
+  return s;
+}
+fn b_kartinka(F, self, argc, argv) {
+  g2_canvas_need();
+  var p = rt_show(A0(argc, argv)); var l = g2_vals[4]; var i = 0; var tex = 0;
+  while (i + 1 < LEN(l)) { if (key_eq(ITEMS(l)[i], p) && (ITEMS(l)[i + 1] >>> 48) == 0xFFFB) { tex = ITEMS(l)[i + 1] & LOW48; break; } i += 2; }
+  if (!tex) {
+    var s = g2_need_img(S(p)); tex = ccall(g2_f[10], "i,i->i", g2_ren, s); ccall(g3_f[16], "i->v", s);
+    list_push(l, p); list_push(l, ptrv(tex));
+  }
+  var wq[1]; var hq[1]; wq[0] = 0; hq[0] = 0; ccall(g2_f[17], "i,i,i,i,i->i32", tex, 0, 0, wq, hq);
+  var x = NF(ARG(argc, argv, 1), "x"); var y = NF(ARG(argc, argv, 2), "y");
+  var w = i2f(lds32(wq)); var h = i2f(lds32(hq));
+  var wv = ARG(argc, argv, 3); var hv = ARG(argc, argv, 4);
+  if (isnum(wv) && isnum(hv)) { w = wv; h = hv; }
+  var d[2]; st32(d, f2f32(x)); st32(d + 4, f2f32(y)); st32(d + 8, f2f32(w)); st32(d + 12, f2f32(h));
+  ccall(g2_f[9], "i,i,i,i->i32", g2_ren, tex, 0, d);
+  return NUL;
+}
+fn b_kazhdyj_kadr(F, self, argc, argv) {
+  var f = A0(argc, argv); if (!is_t(f, T_FN)) { rt_fail("в «каждый_кадр» нужно передать функцию"); }
+  g2_canvas_need(); g2_vals[0] = f; g2_stopped = 0; return NUL;
+}
+fn g2_has_key(name) { var l = g2_vals[5]; var i = 0; while (i < LEN(l)) { if (key_eq(ITEMS(l)[i], name)) { return i + 1; } i += 1; } return 0; }
+fn b_klavisha_2d(F, self, argc, argv) {
+  g2_vals_init();
+  var k = b_malenkimi(0, UNDEF, 1, argv); if (argc < 1) { return FALSEV; }
+  if (g2_has_key(k)) { return TRUEV; }
+  // русская буква = клавиша на том же месте латинской раскладки
+  var ru = "йцукенгшщзхъфывапролджэячсмитьбю"; var en = "qwertyuiop[]asdfghjkl;'zxcvbnm,."; var s = S(k);
+  if (strlen(s) == 2) { var o[1]; utf8_dec(s, 2, 0, o); var i = 0; var j = 0; var c[1]; while (i < 64) { var ln = utf8_dec(ru, 64, i, c); if (c[0] == o[0]) { var e = strn(en + j, 1); return BOOLV(g2_has_key(e) != 0); } i += ln; j += 1; } }
+  return FALSEV;
+}
+fn b_mysh_2d(F, self, argc, argv) {
+  var d = dict_new(0); dict_set(d, cstr("x"), i2f(g2_mx)); dict_set(d, cstr("y"), i2f(g2_my)); dict_set(d, cstr("нажата"), BOOLV(g2_md));
+  return d;
+}
+fn b_pri_klike(F, self, argc, argv) { var f = A0(argc, argv); if (!is_t(f, T_FN)) { rt_fail("в «при_клике» нужно передать функцию"); } g2_canvas_need(); list_push(g2_vals[1], f); return NUL; }
+fn b_pri_klavishe(F, self, argc, argv) { var f = A0(argc, argv); if (!is_t(f, T_FN)) { rt_fail("в «при_клавише» нужно передать функцию"); } g2_init(); list_push(g2_vals[2], f); return NUL; }
+fn b_stop_igra(F, self, argc, argv) { g2_stopped = 1; g2_vals[0] = NUL; return NUL; }
+// элементы: список [вид, текст, функция, x, y, w, h]; вид 1 кнопка, 2 надпись, 3 поле
+fn g2_widget(kind, text, f) {
+  g2_init();
+  var w = list_new(7); list_push(w, i2f(kind)); list_push(w, text); list_push(w, f);
+  list_push(w, i2f(0)); list_push(w, i2f(0)); list_push(w, i2f(0)); list_push(w, i2f(0));
+  list_push(g2_vals[3], w); g2_dirty = 1;
+  return i2f(LEN(g2_vals[3]));
+}
+fn b_knopka(F, self, argc, argv) { var f = ARG(argc, argv, 1); if (!is_t(f, T_FN)) { rt_fail("второе значение у «кнопка» — функция, которая выполнится при нажатии"); } return g2_widget(1, rt_show(A0(argc, argv)), f); }
+fn b_nadpis(F, self, argc, argv) { var t = A0(argc, argv); if (t == UNDEF) { t = cstr(""); } return g2_widget(2, rt_show(t), NUL); }
+fn b_pole_vvoda(F, self, argc, argv) { var t = A0(argc, argv); if (t == UNDEF) { t = cstr(""); } var id = g2_widget(3, cstr(""), rt_show(t)); return id; }
+fn g2_get_w(id) {
+  g2_vals_init(); var n = f2i(ftrunc(rt_num(id, "номер элемента")));
+  if (n < 1 || n > LEN(g2_vals[3])) { rt_failf("нет элемента окна с номером %d", n, 0, 0); }
+  return ITEMS(g2_vals[3])[n - 1];
+}
+fn b_znachenie_polya(F, self, argc, argv) { var w = g2_get_w(A0(argc, argv)); return ITEMS(w)[1]; }
+fn b_zadaj_tekst(F, self, argc, argv) { var w = g2_get_w(A0(argc, argv)); ITEMS(w)[1] = rt_show(ARG(argc, argv, 1)); g2_dirty = 1; return NUL; }
+fn b_pishchi(F, self, argc, argv) {
+  var fv = A0(argc, argv); var mv = ARG(argc, argv, 1);
+  var fr = 440.0; if (isnum(fv) && fgt(fv, 0.0)) { fr = fv; } var ms = 200; if (isnum(mv)) { ms = f2i(ftrunc(mv)); } if (ms < 1 || ms > 5000) { ms = 200; }
+  if (!g2_on) { g2_init(); }
+  if (g2_audio == 0) {
+    g2_audio = -1;
+    if (ccall(g2_f[20], "u32->i32", 0x10) == 0) {
+      var want = calloc(32, 1); var have = calloc(32, 1);
+      st32(want, 44100); st16(want + 4, 0x8010); st8(want + 6, 1); st16(want + 8, 1024);
+      var id = ccall(g2_f[21], "i,i32,i,i,i32->u32", 0, 0, want, have, 0);
+      if (id > 0) { g2_audio = id; ccall(g2_f[22], "u32,i32->v", id, 0); }
+    }
+  }
+  if (g2_audio <= 0) { return NUL; }
+  var n = 44100 * ms / 1000; var buf = xmalloc(n * 2 + 2); var per = fdiv(44100.0, fr); var i = 0;
+  while (i < n) { var ph = fsub(fdiv(i2f(i), per), ffloor(fdiv(i2f(i), per))); var v = 3000; if (fge(ph, 0.5)) { v = -3000; } st16(buf + i * 2, v); i += 1; }
+  ccall(g2_f[23], "u32,i,u32->i32", g2_audio, buf, n * 2); free(buf);
+  return NUL;
+}
+fn b_shirina_ekrana(F, self, argc, argv) { g2_canvas_need(); return i2f(g2_cw); }
+fn b_vysota_ekrana(F, self, argc, argv) { g2_canvas_need(); return i2f(g2_ch); }
+// ---- раскладка элементов и кадр ----
+fn g2_layout() {
+  var l = g2_vals[3]; var n = LEN(l);
+  var pw = g2_cw; if (n > 0 && pw < 480) { pw = 480; }
+  var top = g2_ch; if (top > 0 && n > 0) { top += 8; } else if (n > 0) { top = 8; }
+  var x = 8; var y = top; var i = 0;
+  while (i < n) {
+    var w = ITEMS(l)[i]; var k = f2i(ITEMS(w)[0]); var ww = 0;
+    if (k == 1) { ww = g2_cplen(S(ITEMS(w)[1])) * 8 + 28; } else if (k == 2) { ww = g2_cplen(S(ITEMS(w)[1])) * 8 + 4; } else { ww = 220; }
+    if (x + ww > pw - 8 && x > 8) { x = 8; y += 42; }
+    ITEMS(w)[3] = i2f(x); ITEMS(w)[4] = i2f(y); ITEMS(w)[5] = i2f(ww); ITEMS(w)[6] = i2f(34);
+    x += ww + 8; i += 1;
+  }
+  var wh = g2_ch; if (n > 0) { wh = y + 34 + 8; }
+  if (pw < 1) { pw = 480; } if (wh < 1) { wh = 120; }
+  if (pw != g2_ww || wh != g2_wh) { g2_ww = pw; g2_wh = wh; ccall(g2_f[14], "i,i32,i32->v", g2_win, pw, wh); }
+  g2_dirty = 0;
+  return 0;
+}
+fn g2_present() { return g2_frame_out(0); }
+fn g2_frame_out(snap) {
+  if (g2_dirty) { g2_layout(); }
+  ccall(g2_f[8], "i,i->i32", g2_ren, 0);
+  ccall(g2_f[1], "i,u8,u8,u8,u8->i32", g2_ren, 0xF4, 0xF1, 0xEA, 255); ccall(g2_f[2], "i->i32", g2_ren);
+  if (g2_canvas) { var d[2]; st32(d, f2f32(0.0)); st32(d + 4, f2f32(0.0)); st32(d + 8, f2f32(i2f(g2_cw))); st32(d + 12, f2f32(i2f(g2_ch))); ccall(g2_f[9], "i,i,i,i->i32", g2_ren, g2_canvas, 0, d); }
+  var l = g2_vals[3]; var i = 0;
+  while (i < LEN(l)) {
+    var w = ITEMS(l)[i]; var k = f2i(ITEMS(w)[0]);
+    var x = ITEMS(w)[3]; var y = ITEMS(w)[4]; var ww = ITEMS(w)[5]; var hh = ITEMS(w)[6];
+    if (k == 1) {
+      ccall(g2_f[1], "i,u8,u8,u8,u8->i32", g2_ren, 0x2e, 0x8b, 0x57, 255); g2_frect(x, y, ww, hh, 1);
+      g2_text(fadd(x, 14.0), fadd(y, 9.0), S(ITEMS(w)[1]), 255, 255, 255, 16.0);
+    } else if (k == 2) {
+      g2_text(fadd(x, 2.0), fadd(y, 9.0), S(ITEMS(w)[1]), 0x22, 0x22, 0x22, 16.0);
+    } else {
+      ccall(g2_f[1], "i,u8,u8,u8,u8->i32", g2_ren, 255, 255, 255, 255); g2_frect(x, y, ww, hh, 1);
+      if (g2_focus == i + 1) { ccall(g2_f[1], "i,u8,u8,u8,u8->i32", g2_ren, 0x2d, 0x4a, 0x7a, 255); } else { ccall(g2_f[1], "i,u8,u8,u8,u8->i32", g2_ren, 0xbb, 0xbb, 0xbb, 255); }
+      g2_frect(x, y, ww, hh, 0);
+      var t = ITEMS(w)[1];
+      if ((t & LOW48)->blen == 0 && g2_focus != i + 1) { g2_text(fadd(x, 8.0), fadd(y, 9.0), S(ITEMS(w)[2]), 0x99, 0x99, 0x99, 16.0); }
+      else {
+        g2_text(fadd(x, 8.0), fadd(y, 9.0), S(t), 0x22, 0x22, 0x22, 16.0);
+        if (g2_focus == i + 1) { var cx = fadd(x, i2f(8 + g2_cplen(S(t)) * 8)); ccall(g2_f[1], "i,u8,u8,u8,u8->i32", g2_ren, 0x22, 0x22, 0x22, 255); g2_line(cx, fadd(y, 8.0), cx, fadd(y, 26.0)); }
+      }
+    }
+    i += 1;
+  }
+  if (snap) { g2_snapshot(snap); }
+  ccall(g2_f[6], "i->v", g2_ren);
+  if (g2_canvas) { ccall(g2_f[8], "i,i->i32", g2_ren, g2_canvas); }
+  return 0;
+}
+fn g2_cp_str(cp) {
+  var b = sb_new();
+  if (cp < 0x80) { sb_byte(b, cp); } else if (cp < 0x800) { sb_byte(b, 0xC0 | (cp >> 6)); sb_byte(b, 0x80 | (cp & 63)); }
+  else { sb_byte(b, 0xE0 | (cp >> 12)); sb_byte(b, 0x80 | ((cp >> 6) & 63)); sb_byte(b, 0x80 | (cp & 63)); }
+  return sb_done(b);
+}
+fn g2_keyname(sym) {
+  if (sym == 0x4000004F) { return cstr("вправо"); } if (sym == 0x40000050) { return cstr("влево"); } if (sym == 0x40000051) { return cstr("вниз"); } if (sym == 0x40000052) { return cstr("вверх"); }
+  if (sym == 32) { return cstr("пробел"); } if (sym == 13 || sym == 0x40000058) { return cstr("ввод"); } if (sym == 27) { return cstr("выход"); } if (sym == 8) { return cstr("стереть"); } if (sym == 9) { return cstr("таб"); }
+  if (sym == 0x400000E1 || sym == 0x400000E5) { return cstr("шифт"); } if (sym == 0x400000E0 || sym == 0x400000E4) { return cstr("контрол"); }
+  if (sym >= 'A' && sym <= 'Z') { sym += 32; }
+  if (sym >= 0x410 && sym <= 0x42F) { sym += 0x20; }
+  if (sym > 32 && sym < 0x40000000) { return g2_cp_str(sym); }
+  return NUL;
+}
+fn g2_call_all(l, argc, a) { var i = 0; while (i < LEN(l)) { rt_callv(ITEMS(l)[i], argc, a); i += 1; } return 0; }
+fn g2_click(x, y) {
+  var l = g2_vals[3]; var i = 0;
+  if (y < g2_ch && x < g2_cw) {
+    g2_focus = 0; g2_md = 1; g2_mx = x; g2_my = y;
+    var a[2]; a[0] = i2f(x); a[1] = i2f(y); g2_call_all(g2_vals[1], 2, a); return 0;
+  }
+  while (i < LEN(l)) {
+    var w = ITEMS(l)[i]; var wx = f2i(ITEMS(w)[3]); var wy = f2i(ITEMS(w)[4]); var ww = f2i(ITEMS(w)[5]); var wh = f2i(ITEMS(w)[6]);
+    if (x >= wx && x < wx + ww && y >= wy && y < wy + wh) {
+      var k = f2i(ITEMS(w)[0]);
+      if (k == 1) { g2_focus = 0; rt_callv(ITEMS(w)[2], 0, 0); } else if (k == 3) { g2_focus = i + 1; }
+      return 0;
+    }
+    i += 1;
+  }
+  g2_focus = 0;
+  return 0;
+}
+fn g2_edit_back() {
+  if (!g2_focus) { return 0; }
+  var w = ITEMS(g2_vals[3])[g2_focus - 1]; var t = ITEMS(w)[1]; var s = S(t); var n = (t & LOW48)->blen;
+  if (n == 0) { return 0; }
+  var e = n - 1; while (e > 0 && (ld8(s + e) & 0xC0) == 0x80) { e -= 1; }
+  ITEMS(w)[1] = strn(s, e); return 0;
+}
+fn g2_poll() {
+  var ev = calloc(64, 1); var run = 1;
+  while (ccall(g3_f[7], "i->i32", ev) != 0) {
+    var t = ld32(ev);
+    if (t == 0x100) { run = 0; }
+    else if (t == 0x300) {
+      var nm = g2_keyname(lds32(ev + 20));
+      if (g2_focus && lds32(ev + 20) == 8) { g2_edit_back(); }
+      if (!ISNIL(nm)) {
+        if (!g2_has_key(nm)) { list_push(g2_vals[5], nm); }
+        if (!g2_focus) { var a[1]; a[0] = nm; g2_call_all(g2_vals[2], 1, a); }
+      }
+    } else if (t == 0x301) {
+      var nm2 = g2_keyname(lds32(ev + 20));
+      if (!ISNIL(nm2)) { var j = g2_has_key(nm2); if (j) { var l = g2_vals[5]; var q = j - 1; while (q + 1 < LEN(l)) { ITEMS(l)[q] = ITEMS(l)[q + 1]; q += 1; } (l & LOW48)->len -= 1; } }
+    } else if (t == 0x303) {
+      if (g2_focus) { var w = ITEMS(g2_vals[3])[g2_focus - 1]; var b = sb_new(); sb_v(b, ITEMS(w)[1]); sb_cs(b, ev + 12); ITEMS(w)[1] = sb_done(b); }
+    } else if (t == 0x400) { if (lds32(ev + 24) < g2_ch) { g2_mx = lds32(ev + 20); g2_my = lds32(ev + 24); } }
+    else if (t == 0x401) { g2_click(lds32(ev + 20), lds32(ev + 24)); }
+    else if (t == 0x402) { g2_md = 0; }
+  }
+  free(ev);
+  return run;
+}
+// снимок окна в BMP (для проверок без экрана): переменная окружения PONYATNY_SNIMOK=путь.bmp
+fn g2_snapshot(path) {
+  var w = g2_ww; var h = g2_wh; var px = xmalloc(w * h * 4 + 4);
+  ccall(g2_f[24], "i,i,u32,i,i32->i32", g2_ren, 0, 0x16762004, px, w * 4);
+  var s = ccall(g3_f[15], "i,i32,i32,i32,i32,u32,u32,u32,u32->i", px, w, h, 32, w * 4, 0xFF, 0xFF00, 0xFF0000, 0);
+  var rw = ccall(g3_f[13], "i,i->i", path, "wb");
+  if (s && rw) { ccall(g3_f[14], "i,i,i32->i32", s, rw, 1); }
+  if (s) { ccall(g3_f[16], "i->v", s); }
+  free(px);
+  return 0;
+}
+// главный цикл окна: после конца программы, пока окно не закрыто
+fn g2_main_loop() {
+  if (!g2_on) { return 0; }
+  out_flush();
+  var snap = getenv("PONYATNY_SNIMOK"); var frames = 0;
+  var last = ccall(g3_f[9], "->u32");
+  while (1) {
+    if (!g2_poll()) { break; }
+    var now = ccall(g3_f[9], "->u32");
+    if (!ISNIL(g2_vals[0]) && !g2_stopped) {
+      var a[1]; var dt = fdiv(i2f(now - last), 1000.0); if (frames == 0) { dt = 0.0; } if (fgt(dt, 0.25)) { dt = 0.25; } a[0] = dt;
+      rt_callv(g2_vals[0], 1, a);
+    }
+    last = now;
+    frames += 1;
+    if (snap && frames == 3) { g2_frame_out(snap); out_flush(); break; }
+    g2_present();
+    out_flush();
+    var spent = ccall(g3_f[9], "->u32") - now; if (spent < 16) { ccall(g2_f[16], "u32->v", 16 - spent); }
+  }
+  return 0;
+}
