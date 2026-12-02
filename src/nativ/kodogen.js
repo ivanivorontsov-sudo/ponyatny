@@ -79,14 +79,20 @@ function translate(program, opts) {
       if (q.type) q.__tb = typeRef(fs, q.type);
     }
     if (f.ret) f.__rb = typeRef(fs, f.ret);
-    if (f.async) unsupported("асинхронные функции («асинхронная»)", f);
+    if (f.async) c.async = true;
     rBody(f.body || [], fs);
     return c;
   }
   function rStmt(s, sc) {
     switch (s.k) {
       case "let":
-        if (s.kind === "lazy") unsupported("ленивые переменные («лениво»)", s);
+        if (s.kind === "lazy") {
+          s.__lazyBody = [{ k: "return", value: s.value, line: s.line }];
+          s.__lazyCtx = rFunc({ params: [], body: s.__lazyBody, ret: null }, sc, "lambda", s.name);
+          if (s.type) s.__tb = typeRef(sc, s.type);
+          s.__b = declare(sc, s.name);
+          return;
+        }
         rExpr(s.value, sc);
         if (s.type) s.__tb = typeRef(sc, s.type);
         if (s.kind === "global") { s.__b = lookup(root, s.name) || declare(root, s.name); s.__b.assigned = true; }
@@ -186,8 +192,8 @@ function translate(program, opts) {
         if (s.names) s.__bs = s.names.map((n) => declare(sc, n.as));
         return;
       }
-      case "label": case "goto": unsupported("метки и «перейди к»", s); return;
-      case "thread": unsupported("потоки («поток»)", s); return;
+      case "label": case "goto": return;
+      case "thread": rExpr(s, sc); return;
     }
     fail("не умею переводить конструкцию «" + s.k + "» в машинный код", s);
   }
@@ -200,7 +206,7 @@ function translate(program, opts) {
       if (s.checkType) s.__tb = typeRef(sc, s.checkType);
       return;
     }
-    if (t.k === "deref") unsupported("ссылки («ссылка на», «*»)", t);
+    if (t.k === "deref") { rExpr(t.e, sc); return; }
     rExpr(t.obj, sc);
     if (t.k === "index") rExpr(t.index, sc);
   }
@@ -227,7 +233,6 @@ function translate(program, opts) {
       case "this": refThis(sc, e); return;
       case "super": refThis(sc, e); e.args.forEach((a) => rExpr(a, sc)); e.__cls = ref(sc, curClass(sc, e)); return;
       case "name":
-        if (e.lazy) unsupported("ленивые переменные («лениво»)", e);
         if (e.ref === "builtin") { if (BUILTIN_NO[e.name]) fail("«" + e.name + "»: " + BUILTIN_NO[e.name], e); return; }
         e.__b = ref(sc, e.name);
         if (!e.__b && e.name === "Ошибка") { e.__b = "builtinErr"; return; }
@@ -282,10 +287,18 @@ function translate(program, opts) {
         // значение выбора передаётся аргументом
         return;
       }
-      case "refof": case "deref": unsupported("ссылки («ссылка на», «*»)", e); return;
-      case "await": unsupported("«ждать»", e); return;
-      case "thread": unsupported("потоки («поток»)", e); return;
-      case "anonclass": unsupported("безымянные классы", e); return;
+      case "refof": {
+        const t = e.target;
+        if (t.k === "name") { const b = ref(sc, t.name); if (!b) fail("неизвестное имя «" + t.name + "»", t); t.__b = b; b.assigned = true; if (!b.global) b.boxed = true; }
+        else if (t.k === "deref") rExpr(t.e, sc);
+        else if (t.k === "index") { rExpr(t.obj, sc); rExpr(t.index, sc); }
+        else if (t.k === "member") rExpr(t.obj, sc);
+        else fail("ссылку можно взять только на переменную, элемент списка или поле", e);
+        return;
+      }
+      case "deref": case "await": rExpr(e.e, sc); return;
+      case "thread": e.__ctx = rFunc({ params: [], body: e.body, ret: null }, sc, "lambda", "поток"); return;
+      case "anonclass": e.args.forEach((a) => rExpr(a, sc)); rClass(e, sc); return;
       case "raw": return;
     }
     fail("не умею переводить выражение «" + e.k + "» в машинный код", e);
@@ -379,7 +392,10 @@ function translate(program, opts) {
       bodyFn();
       emit("rt_depth -= 1;");
       emit("return NUL;");
-      fnTexts.push("fn " + fname + "(F, self, argc, argv) {\n" + out.join("\n") + "\n}\n");
+      if (c.async) {
+        fnTexts.push("fn " + fname + "_a(F, self, argc, argv) {\n" + out.join("\n") + "\n}\n");
+        fnTexts.push("fn " + fname + "(F, self, argc, argv) { return rt_task_call(" + fname + "_a, F, self, argc, argv); }\n");
+      } else fnTexts.push("fn " + fname + "(F, self, argc, argv) {\n" + out.join("\n") + "\n}\n");
     } finally { out = savedOut; ind = savedInd; cur = savedCur; }
   }
   function params(ps) {
@@ -411,6 +427,7 @@ function translate(program, opts) {
 
   // ---- блоки и операторы ----
   function block(list, scoped) {
+    const hasLabels = list.some((s) => s.k === "label");
     // поднятые функции: сначала ячейки, потом замыкания
     const funcs = list.filter((s) => s.k === "func");
     for (const s of list) {
@@ -419,8 +436,29 @@ function translate(program, opts) {
       if (s.k === "multilet" || (s.k === "module" && s.names)) bs.push(...s.__bs);
       for (const b of bs) {
         if (b.global) continue;
-        if (b.boxed || s.k === "func" || s.k === "class" || s.k === "struct" || s.k === "iface") { b.pre = false; declB(b, "NUL"); b.pre = true; }
+        if (hasLabels || b.boxed || s.k === "func" || s.k === "class" || s.k === "struct" || s.k === "iface") { b.pre = false; declB(b, "NUL"); b.pre = true; }
       }
+    }
+    if (hasLabels) {
+      for (const s of funcs) { const t = funcCtx(s, s.name); writeB(s.__b, t); }
+      const pc = tmp(), labels = new Map();
+      let n = 1;
+      for (const s of list) if (s.k === "label") labels.set(s.name, n++);
+      const saved = cur.gotoCtx;
+      cur.gotoCtx = { pc, labels, loops: cur.loops.length, fins: cur.fins.length };
+      emit("var " + pc + " = 0;");
+      emit("while (1) {"); ind++;
+      emit("if (" + pc + " <= 0) {"); ind++;
+      try {
+        for (const s of list) {
+          if (s.k === "label") { ind--; emit("}"); emit("if (" + pc + " <= " + labels.get(s.name) + ") {"); ind++; continue; }
+          S(s);
+        }
+      } finally { cur.gotoCtx = saved; }
+      ind--; emit("}");
+      emit("break;");
+      ind--; emit("}");
+      return;
     }
     for (const s of funcs) { const t = funcCtx(s, s.name); writeB(s.__b, t); }
     for (const s of list) S(s);
@@ -472,6 +510,14 @@ function translate(program, opts) {
       writeB(b, v);
       return;
     }
+    if (t.k === "deref") {
+      const r = E(t.e);
+      let v;
+      if (s.op === "=") v = valueAtomFn();
+      else { const old = snap("rt_deref(" + r + ")"); v = arith(s.op[0], old, valueAtomFn()); }
+      emit("rt_deref_set(" + r + ", " + v + ");");
+      return;
+    }
     const o = E(t.obj);
     const k = t.k === "index" ? E(t.index) : kOf(t.name);
     const doSet = () => {
@@ -488,7 +534,7 @@ function translate(program, opts) {
   }
 
   function S(s) {
-    switch (s.k) {
+    switch (s.k === "let" && s.kind === "lazy" ? "letlazy" : s.k) {
       case "let": {
         L(s);
         let v = E(s.value);
@@ -496,6 +542,13 @@ function translate(program, opts) {
         if (s.kind === "forever") v = snap("rt_forever(" + v + ")");
         if (s.kind === "global") { writeB(s.__b, v); return; }
         declB(s.__b, v);
+        return;
+      }
+      case "letlazy": {
+        L(s);
+        const c = s.__lazyCtx, fname = fnName(c);
+        emitFn(c, fname, () => { c.ret = s.type ? { t: s.type, tb: s.__tb, name: s.name } : null; block(s.__lazyBody); });
+        declB(s.__b, snap("rt_lazy(" + closure(c, fname, s.name, 0, 0) + ")"));
         return;
       }
       case "multilet": {
@@ -650,6 +703,17 @@ function translate(program, opts) {
         return;
       }
       case "func": return; // создана в начале блока
+      case "thread": L(s); E(s); return;
+      case "label": return;
+      case "goto": {
+        L(s);
+        const g = cur.gotoCtx;
+        if (!g || !g.labels.has(s.name)) { emit("rt_throw(" + kOf("нет метки «" + s.name + "»") + ");"); return; }
+        if (cur.loops.length !== g.loops) fail("«перейди к» изнутри цикла в нативной сборке пока не поддерживается", s);
+        runFins(g.fins);
+        emit(g.pc + " = " + g.labels.get(s.name) + "; continue;");
+        return;
+      }
       case "return": { L(s); const v = s.value ? E(s.value) : "NUL"; emitReturn(v); return; }
       case "break": case "continue": {
         L(s);
@@ -741,7 +805,7 @@ function translate(program, opts) {
     const parent = s.parent && s.parentKind !== "iface" ? readB(s.__pb) : "NUL";
     const pa = parent === "NUL" ? "NUL" : snap(parent);
     const cls = snap("rt_class_new(" + kOf(s.name || "безымянный") + ", " + pa + ")");
-    writeB(s.__b, cls);
+    if (s.__b) writeB(s.__b, cls);
     if (s.__initCtx) {
       const c = s.__initCtx, fname = fnName(c);
       emitFn(c, fname, () => {
@@ -768,6 +832,7 @@ function translate(program, opts) {
       const a = argsAtoms(ifs.map((b) => snap(readB(b))));
       emit("rt_implements(" + cls + ", " + a[0] + ", " + a[1] + ");");
     }
+    return cls;
   }
 
   const moduleShares = new Map();
@@ -860,6 +925,7 @@ function translate(program, opts) {
           usedBuiltins.add(e.name);
           return snap("dict_get(rt_B, " + kOf(e.name) + ")");
         }
+        if (e.lazy) return snap("rt_force(" + readB(e.__b) + ")");
         return snap(readB(e.__b));
       case "raw": fail("внутренняя ошибка: raw", e); break;
       case "list": { const [n, a] = args(e.items); return snap("rt_list(" + n + ", " + a + ")"); }
@@ -929,6 +995,23 @@ function translate(program, opts) {
         const [mn, mx] = arity(e.params);
         return closure(c, fname, "безымянная", mn, mx);
       }
+      case "refof": {
+        const t = e.target;
+        if (t.k === "name") { const b = t.__b; if (b.global) return snap("rt_ref(1, i2f(&G + " + 8 * b.gi + "), NUL)"); return snap("rt_ref(0, " + boxVar(b) + ", NUL)"); }
+        if (t.k === "deref") return E(t.e);
+        const o = E(t.obj);
+        if (t.k === "index") { const k = E(t.index); return snap("rt_ref(2, " + o + ", " + k + ")"); }
+        return snap("rt_ref(3, " + o + ", " + kOf(t.name) + ")");
+      }
+      case "deref": return snap("rt_deref(" + E(e.e) + ")");
+      case "await": return snap("rt_await(" + E(e.e) + ")");
+      case "thread": {
+        const c = e.__ctx, fname = fnName(c);
+        emitFn(c, fname, () => { c.ret = null; block(e.body); });
+        const f = closure(c, fname, "поток", 0, 0);
+        return snap("rt_task_call(" + fname + ", " + f + ", UNDEF, 0, 0)");
+      }
+      case "anonclass": { const c = emitClass(e); const [n, a] = args(e.args); return snap("rt_new(" + c + ", " + n + ", " + a + ")"); }
       case "walrus": { const v = E(e.value); writeB(e.__b, v); return v; }
       case "methodref": { const o = E(e.obj); return snap("rt_methodref(" + o + ", " + kOf(e.name) + ")"); }
       case "listcomp": case "setcomp": case "dictcomp": {
@@ -1004,7 +1087,7 @@ function translate(program, opts) {
         const [n, a] = args(e.args);
         return snap(fnName(dc) + "(" + f + ", UNDEF, " + n + ", " + a + ")");
       }
-      const f = snap(readB(b));
+      const f = E(e.fn);
       const [n, a] = args(e.args);
       return snap("rt_apply(" + f + ", " + cStr(e.fn.name) + ", " + n + ", " + a + ")");
     }

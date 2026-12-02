@@ -106,6 +106,8 @@ const EXAMPLES = [
   ["igra.pon", "Игра «Пинг-понг» (2.7)"],
   ["okno.pon", "Окно с кнопками (2.7)"],
   ["kvant.pon", "Квантовые вычисления (2.7)"],
+  ["kub3d.pon", "3D: вращающийся куб (2.8)"],
+  ["scena3d.pon", "3D: сцена с камерой (2.8)"],
   ["perenos.pon", "Перенос строк (2.7)"],
   ["shutki27.pon", "Шуточные операторы (2.7)"],
 ];
@@ -181,8 +183,9 @@ function showError(e) {
 }
 let sandbox = null, sandboxTimer = 0;
 const safeScript = (js) => js.replace(/<\/(script)/gi, "<\\/$1").replace(/\x3C!--/g, "\\x3C!--");
-let grafikaSrc = "";
+let grafikaSrc = "", grafika3dSrc = "";
 fetch("grafika.js").then((r) => r.text()).then((t) => { grafikaSrc = t; });
+fetch("grafika3d.js").then((r) => r.text()).then((t) => { grafika3dSrc = t; });
 function stopSandbox() { if (sandbox) { sandbox.remove(); sandbox = null; } clearTimeout(sandboxTimer); $("run").disabled = false; $("stop").classList.add("hidden"); }
 $("stop").onclick = () => finishRun(true);
 function finishRun(ok, msg, line) {
@@ -208,16 +211,17 @@ $("run").onclick = () => {
     "const __post = (m) => parent.postMessage(m, \"*\");\n" +
     "const __size = () => __post({ t: \"size\", h: document.documentElement.scrollHeight });\n" +
     "const __G = window.PonyatnyGrafika ? PonyatnyGrafika.create(document, { opened: () => { __size(); setTimeout(__size, 50); }, error: (m) => __post({ t: \"err\", s: m, line: __R.L }), exit: () => __post({ t: \"done\" }) }) : null;\n" +
+    "const __G3 = window.PonyatnyGrafika3D ? PonyatnyGrafika3D.create(document, { opened: () => { __size(); setTimeout(__size, 50); }, error: (m) => __post({ t: \"err\", s: m, line: __R.L }), exit: () => __post({ t: \"done\" }) }) : null;\n" +
     "if (window.ResizeObserver) new ResizeObserver(__size).observe(document.documentElement);\n" +
-    "const __R = __makeRuntime({ write: (s) => __post({ t: \"out\", s: String(s) }), writeErr: (s) => __post({ t: \"out\", s: String(s) }), feature: (s) => __post({ t: \"ok\", s: String(s) }), gfx: __G, ask: (q) => { const a = prompt(q || \"Введи значение\"); __post({ t: \"out\", s: (q ? q + \" \" : \"\") + (a === null ? \"\" : a) }); return a; } });\n" +
-    "try {\n" + js + "\n__post({ t: __G && __G.busy() ? \"live\" : \"done\" });\n} catch (e) {\n" +
+    "const __R = __makeRuntime({ write: (s) => __post({ t: \"out\", s: String(s) }), writeErr: (s) => __post({ t: \"out\", s: String(s) }), feature: (s) => __post({ t: \"ok\", s: String(s) }), gfx: __G, gfx3d: __G3, ask: (q) => { const a = prompt(q || \"Введи значение\"); __post({ t: \"out\", s: (q ? q + \" \" : \"\") + (a === null ? \"\" : a) }); return a; } });\n" +
+    "try {\n" + js + "\n__post({ t: (__G && __G.busy()) || (__G3 && __G3.busy()) ? \"live\" : \"done\" });\n} catch (e) {\n" +
     "  if (e && e.isExit) { __post({ t: \"done\" }); } else if (__R.featureCatch(e)) { __post({ t: \"done\" }); } else {\n" +
     "  const m = e && e.isPon ? e.message : e instanceof RangeError ? __R.explain(e) : e instanceof ReferenceError ? \"имя используется раньше, чем объявлено\" : \"внутренняя ошибка: \" + (e && e.message);\n" +
     "  __post({ t: \"err\", s: (__R.L ? \"Строка \" + __R.L + \": \" : \"\") + m, line: __R.L });\n}}\n";
   sandbox = document.createElement("iframe");
   sandbox.setAttribute("sandbox", "allow-scripts allow-modals");
   sandbox.setAttribute("referrerpolicy", "no-referrer");
-  sandbox.srcdoc = "<!doctype html><meta charset=\"utf-8\"><style>body{margin:0;background:transparent}</style><body>\x3Cscript>" + safeScript(grafikaSrc) + "\x3C/script>\x3Cscript>" + safeScript(boot) + "\x3C/script>";
+  sandbox.srcdoc = "<!doctype html><meta charset=\"utf-8\"><style>body{margin:0;background:transparent}</style><body>\x3Cscript>" + safeScript(grafikaSrc) + "\x3C/script>\x3Cscript>" + safeScript(grafika3dSrc) + "\x3C/script>\x3Cscript>" + safeScript(boot) + "\x3C/script>";
   $("run").disabled = true;
   sandboxTimer = setTimeout(() => finishRun(false, "программа работает слишком долго (больше 20 секунд) и остановлена", 0), 20000);
   $("screen").appendChild(sandbox);

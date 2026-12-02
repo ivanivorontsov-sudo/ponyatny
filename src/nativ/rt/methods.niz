@@ -228,6 +228,7 @@ fn m_n_abs(F, self, argc, argv) { return self & 0x7FFFFFFFFFFFFFFF; }
 
 fn reg(d, name, code) { var k = cstr(name); rt_tmp[6] = k; dict_set(d, k, rt_fn(code, 0, name, 0, 99)); rt_tmp[6] = UNDEF; return 0; }
 fn init_methods() {
+  init_buf_methods();
   var i = 0; while (i < 5) { rt_M[i] = dict_new(0); i += 1; }
   var s = rt_M[0];
   reg(s, "большими", m_upper); reg(s, "заглавными", m_upper); reg(s, "маленькими", m_lower); reg(s, "строчными", m_lower);
@@ -235,7 +236,7 @@ fn init_methods() {
   reg(s, "начинается", m_starts); reg(s, "заканчивается", m_ends); reg(s, "повтори", m_s_repeat); reg(s, "срез", m_s_slice);
   reg(s, "найди", m_s_find); reg(s, "символы", m_chars); reg(s, "длина", m_s_len); reg(s, "число", m_s_num);
   reg(s, "с_заглавной", m_capital); reg(s, "перевёрнуто", m_s_rev); reg(s, "код", m_s_code); reg(s, "найди_последний", m_s_findlast);
-  reg(s, "обрезать_слева", m_triml); reg(s, "обрезать_справа", m_trimr); reg(s, "совпадает", m_regex); reg(s, "найди_все", m_regex); reg(s, "заменить_шаблон", m_regex);
+  reg(s, "обрезать_слева", m_triml); reg(s, "обрезать_справа", m_trimr); reg(s, "совпадает", m_s_match); reg(s, "найди_все", m_s_findall); reg(s, "заменить_шаблон", m_s_rxreplace);
   var l = rt_M[1];
   reg(l, "добавь", m_l_add); reg(l, "вставь", m_l_insert); reg(l, "убери", m_l_remove); reg(l, "длина", m_l_len);
   reg(l, "содержит", m_l_contains); reg(l, "найди", m_l_find); reg(l, "соедини", m_l_join); reg(l, "сортируй", m_l_sort);

@@ -51,3 +51,59 @@ fn rt_this_ctor(self, argc, argv) {
   }
   return rt_call(self, rt_K[1], argc, argv);
 }
+// ---- ссылки (&x, *п) ----
+global rt_RefCls;
+fn ref_f(r, i) { return dict_get((r & LOW48)->fields, i2f(i)); }
+fn rt_deref(r) {
+  if (!(is_t(r, T_OBJ) && (r & LOW48)->ocls == rt_RefCls)) { rt_failf("звёздочку «*» можно ставить только перед ссылкой (например: *п), а получено: %s", type_name(r), 0, 0); }
+  var k = f2i(ref_f(r, 0)); var a = ref_f(r, 1);
+  if (k == 0) { return (a & LOW48)->bv; }
+  if (k == 1) { return ld(f2i(a)); }
+  if (k == 2) { return rt_idx(a, ref_f(r, 2)); }
+  return rt_get(a, ref_f(r, 2));
+}
+fn rt_deref_set(r, v) {
+  if (!(is_t(r, T_OBJ) && (r & LOW48)->ocls == rt_RefCls)) { rt_fail("присваивать через «*» можно только ссылке"); }
+  var k = f2i(ref_f(r, 0)); var a = ref_f(r, 1);
+  if (k == 0) { (a & LOW48)->bv = v; } else if (k == 1) { st(f2i(a), v); } else if (k == 2) { rt_setidx(a, ref_f(r, 2), v); } else { rt_set(a, ref_f(r, 2), v); }
+  return v;
+}
+fn ref_getter(F, self, argc, argv) { return rt_deref(self); }
+fn ref_setter(F, self, argc, argv) { return rt_deref_set(self, A0(argc, argv)); }
+fn rt_ref(k, a, b) {
+  if (!rt_RefCls) {
+    gc_root(&rt_RefCls, 1);
+    var c = rt_class_new(cstr("ссылка"), NUL); rt_RefCls = c;
+    rt_class_add(c, 1, cstr("значение"), rt_fn(ref_getter, 0, "значение", 0, 0));
+    rt_class_add(c, 2, cstr("значение"), rt_fn(ref_setter, 0, "значение", 1, 1));
+  }
+  var o = rt_obj_new(rt_RefCls); var f = (o & LOW48)->fields;
+  dict_set(f, 0.0, i2f(k)); dict_set(f, 1.0, a); dict_set(f, 2.0, b);
+  return o;
+}
+fn is_ref(v) { return rt_RefCls && is_t(v, T_OBJ) && (v & LOW48)->ocls == rt_RefCls; }
+// ---- задачи (асинхронные функции и потоки выполняются сразу) ----
+global rt_TaskCls;
+fn rt_task_call(code, F, self, argc, argv) {
+  if (!rt_TaskCls) { gc_root(&rt_TaskCls, 1); rt_TaskCls = rt_class_new(cstr("задача"), NUL); }
+  var d = rt_depth; var v = NUL; var e = UNDEF;
+  try { v = callptr(code, F, self, argc, argv); } catch { rt_depth = d; e = rt_exc; }
+  var o = rt_obj_new(rt_TaskCls); var f = (o & LOW48)->fields;
+  dict_set(f, 0.0, v); dict_set(f, 1.0, e);
+  return o;
+}
+fn rt_await(v) {
+  if (rt_TaskCls && is_t(v, T_OBJ) && (v & LOW48)->ocls == rt_TaskCls) {
+    var f = (v & LOW48)->fields; var e = dict_get(f, 1.0);
+    if (e != UNDEF) { rt_throw(e); }
+    return dict_get(f, 0.0);
+  }
+  return v;
+}
+// ---- ленивые переменные ----
+fn rt_lazy(f) { var l = list_new(3); list_push(l, FALSEV); list_push(l, NUL); list_push(l, f); return l; }
+fn rt_force(l) {
+  var it = ITEMS(l);
+  if (it[0] == FALSEV) { var v = rt_callv(it[2], 0, 0); it = ITEMS(l); it[1] = v; it[0] = TRUEV; }
+  return ITEMS(l)[1];
+}

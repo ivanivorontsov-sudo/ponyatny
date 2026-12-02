@@ -5,7 +5,7 @@ const { translate, NativeError } = require("./kodogen");
 const { compileNiz, NizError } = require("./niz");
 const { writeElf, writePe } = require("./obraz");
 
-const RT_FILES = ["core", "ops", "obj", "methods", "builtins", "extras", "os"];
+const RT_FILES = ["core", "ops", "obj", "methods", "builtins", "extras", "json", "regex", "ffi", "g3", "os"];
 let RT = null;
 function runtimeSources() {
   if (RT) return RT;

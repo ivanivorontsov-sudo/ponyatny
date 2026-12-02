@@ -1,0 +1,271 @@
+// Слой 3D для нативной сборки: SDL2 (окно, ввод) + OpenGL 3.3 core. Библиотеки грузятся из системы при первом вызове.
+global g3_sdl; global g3_win; global g3_ctx; global g3_run; global g3_w; global g3_h;
+global g3_f[80];      // адреса функций
+global g3_keys;       // SDL_GetKeyboardState
+global g3_mx; global g3_my; global g3_mdx; global g3_mdy; global g3_mb;
+global g3_meshes; global g3_nmesh; global g3_capm;
+fn g3_sym(i, name) {
+  var p = 0;
+  if (i < 40) { p = os_dlsym(g3_sdl, name); } else { p = ccall(g3_f[0], "i->i", name); }
+  if (p == 0) { rt_failf("в системной библиотеке нет функции «%s» (нужны SDL2 и OpenGL 3.3)", name, 0, 0); }
+  g3_f[i] = p; return 0;
+}
+fn g3_need() { if (!g3_win) { rt_fail("сначала откройте окно: г3_окно(ширина, высота, заголовок) или 3д.окно(…)"); } return 0; }
+fn g3_load_sdl() {
+  if (WINDOWS) { g3_sdl = os_dlopen("SDL2.dll"); }
+  else { g3_sdl = os_dlopen("libSDL2-2.0.so.0"); if (!g3_sdl) { g3_sdl = os_dlopen("libSDL2.so"); } }
+  if (!g3_sdl) { rt_fail("не найдена библиотека SDL2 — установите её (Linux: пакет libsdl2-2.0-0, Windows: положите SDL2.dll рядом с программой)"); }
+  g3_sym(0, "SDL_GL_GetProcAddress"); g3_sym(1, "SDL_Init"); g3_sym(2, "SDL_GL_SetAttribute"); g3_sym(3, "SDL_CreateWindow");
+  g3_sym(4, "SDL_GL_CreateContext"); g3_sym(5, "SDL_GL_SetSwapInterval"); g3_sym(6, "SDL_GL_SwapWindow"); g3_sym(7, "SDL_PollEvent");
+  g3_sym(8, "SDL_GetKeyboardState"); g3_sym(9, "SDL_GetTicks"); g3_sym(10, "SDL_SetRelativeMouseMode"); g3_sym(11, "SDL_GetError");
+  g3_sym(12, "SDL_GL_GetDrawableSize"); g3_sym(13, "SDL_RWFromFile"); g3_sym(14, "SDL_SaveBMP_RW"); g3_sym(15, "SDL_CreateRGBSurfaceFrom");
+  g3_sym(16, "SDL_FreeSurface"); g3_sym(17, "SDL_LoadBMP_RW"); g3_sym(18, "SDL_ConvertSurfaceFormat"); g3_sym(19, "SDL_Quit");
+  g3_sym(20, "SDL_DestroyWindow");
+  return 0;
+}
+fn g3_load_gl() {
+  g3_sym(40, "glClearColor"); g3_sym(41, "glClear"); g3_sym(42, "glEnable"); g3_sym(43, "glViewport");
+  g3_sym(44, "glCreateShader"); g3_sym(45, "glShaderSource"); g3_sym(46, "glCompileShader"); g3_sym(47, "glGetShaderiv");
+  g3_sym(48, "glGetShaderInfoLog"); g3_sym(49, "glCreateProgram"); g3_sym(50, "glAttachShader"); g3_sym(51, "glLinkProgram");
+  g3_sym(52, "glGetProgramiv"); g3_sym(53, "glGetProgramInfoLog"); g3_sym(54, "glUseProgram"); g3_sym(55, "glGenVertexArrays");
+  g3_sym(56, "glBindVertexArray"); g3_sym(57, "glGenBuffers"); g3_sym(58, "glBindBuffer"); g3_sym(59, "glBufferData");
+  g3_sym(60, "glVertexAttribPointer"); g3_sym(61, "glEnableVertexAttribArray"); g3_sym(62, "glDrawArrays"); g3_sym(63, "glDrawElements");
+  g3_sym(64, "glGetUniformLocation"); g3_sym(65, "glUniform1f"); g3_sym(66, "glUniform1i"); g3_sym(67, "glUniform2f");
+  g3_sym(68, "glUniform3f"); g3_sym(69, "glUniform4f"); g3_sym(70, "glUniformMatrix4fv"); g3_sym(71, "glGenTextures");
+  g3_sym(72, "glBindTexture"); g3_sym(73, "glTexImage2D"); g3_sym(74, "glTexParameteri"); g3_sym(75, "glGenerateMipmap");
+  g3_sym(76, "glActiveTexture"); g3_sym(77, "glReadPixels"); g3_sym(78, "glDisable"); g3_sym(79, "glBlendFunc");
+  return 0;
+}
+fn NI(v, what) { return f2i(ftrunc(rt_num(v, what))); }
+fn b_g3_okno(F, self, argc, argv) {
+  var w = NI(A0(argc, argv), "ширина"); var h = NI(A1(argc, argv), "высота"); var t = ARG(argc, argv, 2);
+  if (t == UNDEF) { t = cstr("Понятный 3D"); }
+  t = rt_show(t);
+  if (g3_win) { rt_fail("окно уже открыто"); }
+  g3_load_sdl();
+  if (ccall(g3_f[1], "u32->i32", 0x20) != 0) { rt_failf("SDL не запустился: %s", ccall(g3_f[11], "->i"), 0, 0); }
+  ccall(g3_f[2], "i32,i32->i32", 17, 3); ccall(g3_f[2], "i32,i32->i32", 18, 3); ccall(g3_f[2], "i32,i32->i32", 21, 1);
+  ccall(g3_f[2], "i32,i32->i32", 5, 1); ccall(g3_f[2], "i32,i32->i32", 6, 24);
+  g3_win = ccall(g3_f[3], "i,i32,i32,i32,i32,u32->i", S(t), 0x2FFF0000, 0x2FFF0000, w, h, 0x2 | 0x4 | 0x20);
+  if (!g3_win) { rt_failf("не удалось открыть окно: %s", ccall(g3_f[11], "->i"), 0, 0); }
+  g3_ctx = ccall(g3_f[4], "i->i", g3_win);
+  if (!g3_ctx) { rt_failf("не удалось создать контекст OpenGL 3.3: %s", ccall(g3_f[11], "->i"), 0, 0); }
+  ccall(g3_f[5], "i32->i32", 1);
+  g3_load_gl();
+  g3_w = w; g3_h = h; g3_size();
+  ccall(g3_f[42], "u32->v", 0x0B71);
+  g3_keys = ccall(g3_f[8], "i->i", 0);
+  g3_capm = 64; g3_meshes = xmalloc(g3_capm * 32); g3_nmesh = 0;
+  return NUL;
+}
+fn g3_size() { var a[1]; var b[1]; a[0] = 0; b[0] = 0; ccall(g3_f[12], "i,i,i->v", g3_win, a, b); g3_w = lds32(a); g3_h = lds32(b); ccall(g3_f[43], "i32,i32,i32,i32->v", 0, 0, g3_w, g3_h); return 0; }
+fn g3_shader_fail(kind, sh) {
+  var log = calloc(4096, 1); ccall(g3_f[48], "u32,i32,i,i->v", sh, 4000, 0, log);
+  var b = sb_new(); sb_cs(b, kind); sb_cs(b, " шейдер не скомпилировался: "); sb_cs(b, log); free(log);
+  rt_throw(sb_done(b)); return 0;
+}
+fn g3_compile(type, src, kind) {
+  var sh = ccall(g3_f[44], "u32->u32", type);
+  var pp[1]; pp[0] = S(src);
+  ccall(g3_f[45], "u32,i32,i,i->v", sh, 1, pp, 0);
+  ccall(g3_f[46], "u32->v", sh);
+  var ok[1]; ok[0] = 0; ccall(g3_f[47], "u32,u32,i->v", sh, 0x8B81, ok);
+  if (ld32(ok) == 0) { g3_shader_fail(kind, sh); }
+  return sh;
+}
+fn b_g3_shejder(F, self, argc, argv) {
+  g3_need();
+  var vs = need_str(A0(argc, argv), "вершинный шейдер"); var fs = need_str(A1(argc, argv), "фрагментный шейдер");
+  var v = g3_compile(0x8B31, vs, "вершинный"); var f = g3_compile(0x8B30, fs, "фрагментный");
+  var p = ccall(g3_f[49], "->u32");
+  ccall(g3_f[50], "u32,u32->v", p, v); ccall(g3_f[50], "u32,u32->v", p, f); ccall(g3_f[51], "u32->v", p);
+  var ok[1]; ok[0] = 0; ccall(g3_f[52], "u32,u32,i->v", p, 0x8B82, ok);
+  if (ld32(ok) == 0) {
+    var log = calloc(4096, 1); ccall(g3_f[53], "u32,i32,i,i->v", p, 4000, 0, log);
+    var b = sb_new(); sb_cs(b, "шейдеры не связались: "); sb_cs(b, log); free(log); rt_throw(sb_done(b));
+  }
+  return i2f(p);
+}
+fn g3_floats(l) {
+  var n = LEN(l); var d = xmalloc(n * 4 + 4); var i = 0;
+  while (i < n) { st32(d + i * 4, f2f32(rt_num(ITEMS(l)[i], "координата"))); i += 1; }
+  return d;
+}
+fn b_g3_mesh(F, self, argc, argv) {
+  g3_need();
+  var verts = rt_iter(A0(argc, argv)); var lay = rt_iter(A1(argc, argv)); var idx = ARG(argc, argv, 2);
+  var nl = LEN(lay); var stride = 0; var i = 0;
+  if (nl == 0 || nl > 8) { rt_fail("раскладка вершины — список размеров атрибутов, например [3, 3, 2]"); }
+  while (i < nl) { stride += NI(ITEMS(lay)[i], "размер атрибута"); i += 1; }
+  if (LEN(verts) % stride != 0) { rt_failf("в списке вершин %d чисел — это не кратно размеру вершины %d", LEN(verts), stride, 0); }
+  var vao[1]; vao[0] = 0; ccall(g3_f[55], "i32,i->v", 1, vao); ccall(g3_f[56], "u32->v", ld32(vao));
+  var vbo[1]; vbo[0] = 0; ccall(g3_f[57], "i32,i->v", 1, vbo); ccall(g3_f[58], "u32,u32->v", 0x8892, ld32(vbo));
+  var d = g3_floats(verts); ccall(g3_f[59], "u32,i,i,u32->v", 0x8892, LEN(verts) * 4, d, 0x88E4); free(d);
+  var off = 0; i = 0;
+  while (i < nl) {
+    var sz = NI(ITEMS(lay)[i], "размер атрибута");
+    ccall(g3_f[60], "u32,i32,u32,u8,i32,i->v", i, sz, 0x1406, 0, stride * 4, off * 4);
+    ccall(g3_f[61], "u32->v", i);
+    off += sz; i += 1;
+  }
+  var count = LEN(verts) / stride; var indexed = 0;
+  if (!ISNIL(idx)) {
+    var il = rt_iter(idx); var n = LEN(il); var id = xmalloc(n * 4 + 4); i = 0;
+    while (i < n) { st32(id + i * 4, NI(ITEMS(il)[i], "номер вершины")); i += 1; }
+    var ebo[1]; ebo[0] = 0; ccall(g3_f[57], "i32,i->v", 1, ebo); ccall(g3_f[58], "u32,u32->v", 0x8893, ld32(ebo));
+    ccall(g3_f[59], "u32,i,i,u32->v", 0x8893, n * 4, id, 0x88E4); free(id);
+    count = n; indexed = 1;
+  }
+  ccall(g3_f[56], "u32->v", 0);
+  if (g3_nmesh >= g3_capm) { g3_capm *= 2; g3_meshes = xrealloc(g3_meshes, g3_capm * 32); }
+  var m = g3_meshes + g3_nmesh * 32; m[0] = ld32(vao); m[1] = count; m[2] = indexed; m[3] = 4;
+  g3_nmesh += 1;
+  return i2f(g3_nmesh);
+}
+fn b_g3_risuj(F, self, argc, argv) {
+  g3_need();
+  var id = NI(A0(argc, argv), "меш");
+  if (id < 1 || id > g3_nmesh) { rt_fail("нет такого меша"); }
+  var m = g3_meshes + (id - 1) * 32; var mode = m[3];
+  var mv = A1(argc, argv); if (mv == cstr("линии") || (is_t(mv, T_STR) && str_eqc(mv, "линии"))) { mode = 1; }
+  ccall(g3_f[56], "u32->v", m[0]);
+  if (m[2]) { ccall(g3_f[63], "u32,i32,u32,i->v", mode, m[1], 0x1405, 0); } else { ccall(g3_f[62], "u32,i32,i32->v", mode, 0, m[1]); }
+  ccall(g3_f[56], "u32->v", 0);
+  return NUL;
+}
+fn b_g3_ispolzovat(F, self, argc, argv) { g3_need(); ccall(g3_f[54], "u32->v", NI(A0(argc, argv), "программа")); return NUL; }
+fn g3_loc(p, name) { need_str(name, "имя униформы"); return ccall(g3_f[64], "u32,i->i32", NI(p, "программа"), S(name)); }
+fn b_g3_uniforma(F, self, argc, argv) {
+  g3_need();
+  var p = A0(argc, argv); var loc = g3_loc(p, A1(argc, argv)); var v = ARG(argc, argv, 2);
+  ccall(g3_f[54], "u32->v", NI(p, "программа"));
+  if (isnum(v)) { ccall(g3_f[65], "i32,f32->v", loc, v); return NUL; }
+  var l = rt_iter(v); var n = LEN(l); var it = ITEMS(l);
+  if (n == 2) { ccall(g3_f[67], "i32,f32,f32->v", loc, rt_num(it[0], "x"), rt_num(it[1], "y")); return NUL; }
+  if (n == 3) { ccall(g3_f[68], "i32,f32,f32,f32->v", loc, rt_num(it[0], "x"), rt_num(it[1], "y"), rt_num(it[2], "z")); return NUL; }
+  if (n == 4) { ccall(g3_f[69], "i32,f32,f32,f32,f32->v", loc, rt_num(it[0], "x"), rt_num(it[1], "y"), rt_num(it[2], "z"), rt_num(it[3], "w")); return NUL; }
+  if (n == 16) { var d = g3_floats(l); ccall(g3_f[70], "i32,i32,u8,i->v", loc, 1, 0, d); free(d); return NUL; }
+  rt_fail("униформа: число, вектор из 2–4 чисел или матрица из 16 чисел");
+  return NUL;
+}
+fn b_g3_uniforma_c(F, self, argc, argv) { g3_need(); var p = A0(argc, argv); var loc = g3_loc(p, A1(argc, argv)); ccall(g3_f[54], "u32->v", NI(p, "программа")); ccall(g3_f[66], "i32,i32->v", loc, NI(ARG(argc, argv, 2), "значение")); return NUL; }
+fn g3_tex_upload(w, h, px) {
+  var t[1]; t[0] = 0; ccall(g3_f[71], "i32,i->v", 1, t); var id = ld32(t);
+  ccall(g3_f[72], "u32,u32->v", 0x0DE1, id);
+  ccall(g3_f[73], "u32,i32,i32,i32,i32,i32,u32,u32,i->v", 0x0DE1, 0, 0x1908, w, h, 0, 0x1908, 0x1401, px);
+  ccall(g3_f[75], "u32->v", 0x0DE1);
+  ccall(g3_f[74], "u32,u32,i32->v", 0x0DE1, 0x2801, 0x2703); ccall(g3_f[74], "u32,u32,i32->v", 0x0DE1, 0x2800, 0x2601);
+  ccall(g3_f[74], "u32,u32,i32->v", 0x0DE1, 0x2802, 0x2901); ccall(g3_f[74], "u32,u32,i32->v", 0x0DE1, 0x2803, 0x2901);
+  return i2f(id);
+}
+fn b_g3_tekstura(F, self, argc, argv) {
+  g3_need();
+  var w = NI(A0(argc, argv), "ширина"); var h = NI(A1(argc, argv), "высота"); var l = rt_iter(ARG(argc, argv, 2));
+  if (LEN(l) != w * h * 4) { rt_failf("в списке пикселей должно быть ширина × высота × 4 = %d чисел (R, G, B, A от 0 до 255), а их %d", w * h * 4, LEN(l), 0); }
+  var px = xmalloc(w * h * 4 + 4); var i = 0;
+  while (i < w * h * 4) { st8(px + i, NI(ITEMS(l)[i], "цвет")); i += 1; }
+  var r = g3_tex_upload(w, h, px); free(px); return r;
+}
+fn b_g3_tekstura_fajl(F, self, argc, argv) {
+  g3_need();
+  var p = need_str(A0(argc, argv), "путь к картинке");
+  var rw = ccall(g3_f[13], "i,i->i", S(p), "rb");
+  if (!rw) { rt_failf("не удалось открыть картинку «%s»", S(p), 0, 0); }
+  var s = ccall(g3_f[17], "i,i32->i", rw, 1);
+  if (!s) { rt_failf("не удалось прочитать «%s» — в нативной сборке поддерживаются картинки BMP", S(p), 0, 0); }
+  var c = ccall(g3_f[18], "i,u32,u32->i", s, 0x16762004, 0); ccall(g3_f[16], "i->v", s);
+  if (!c) { rt_fail("не удалось преобразовать картинку"); }
+  var w = lds32(c + 16); var h = lds32(c + 20); var pitch = lds32(c + 24); var px = ld(c + 32);
+  var buf = xmalloc(w * h * 4 + 4); var y = 0;
+  while (y < h) { memcpy(buf + (h - 1 - y) * w * 4, px + y * pitch, w * 4); y += 1; }
+  ccall(g3_f[16], "i->v", c);
+  var r = g3_tex_upload(w, h, buf); free(buf); return r;
+}
+fn b_g3_tekstura_slot(F, self, argc, argv) {
+  g3_need(); var t = NI(A0(argc, argv), "текстура"); var s = 0; if (argc > 1) { s = NI(argv[1], "слот"); }
+  ccall(g3_f[76], "u32->v", 0x84C0 + s); ccall(g3_f[72], "u32,u32->v", 0x0DE1, t); return NUL;
+}
+fn b_g3_ochistit(F, self, argc, argv) {
+  g3_need();
+  var r = 0.0; var g = 0.0; var b = 0.0; if (argc > 2) { r = rt_num(argv[0], "красный"); g = rt_num(argv[1], "зелёный"); b = rt_num(argv[2], "синий"); }
+  ccall(g3_f[40], "f32,f32,f32,f32->v", r, g, b, 1.0);
+  ccall(g3_f[41], "u32->v", 0x4000 | 0x100);
+  return NUL;
+}
+fn b_g3_rezhim(F, self, argc, argv) {
+  g3_need(); var m = need_str(A0(argc, argv), "режим"); var on = rt_truth(A1(argc, argv)); var cap = 0;
+  if (str_eqc(m, "глубина")) { cap = 0x0B71; } else if (str_eqc(m, "отсечение")) { cap = 0x0B44; } else if (str_eqc(m, "прозрачность")) { cap = 0x0BE2; ccall(g3_f[79], "u32,u32->v", 0x0302, 0x0303); }
+  else { rt_fail("режим: «глубина», «отсечение» или «прозрачность»"); }
+  if (on) { ccall(g3_f[42], "u32->v", cap); } else { ccall(g3_f[78], "u32->v", cap); }
+  return NUL;
+}
+fn g3_poll() {
+  var ev = calloc(64, 1);
+  g3_mdx = 0; g3_mdy = 0;
+  while (ccall(g3_f[7], "i->i32", ev) != 0) {
+    var t = ld32(ev);
+    if (t == 0x100) { g3_run = 0; }
+    else if (t == 0x300 && ld32(ev + 16) == 41) { g3_run = 0; }
+    else if (t == 0x400) { g3_mx = lds32(ev + 20); g3_my = lds32(ev + 24); g3_mdx += lds32(ev + 28); g3_mdy += lds32(ev + 32); }
+    else if (t == 0x401) { g3_mb = g3_mb | (1 << (ld8(ev + 16) - 1)); }
+    else if (t == 0x402) { g3_mb = g3_mb & ~(1 << (ld8(ev + 16) - 1)); }
+    else if (t == 0x200 && ld8(ev + 12) == 6) { g3_size(); }
+  }
+  free(ev);
+  return 0;
+}
+fn b_g3_cikl(F, self, argc, argv) {
+  g3_need();
+  var f = A0(argc, argv);
+  if (!is_t(f, T_FN)) { rt_fail("«г3_цикл» ждёт функцию кадра: функция(дт) … конец"); }
+  g3_run = 1;
+  var last = ccall(g3_f[9], "->u32");
+  while (g3_run) {
+    g3_poll();
+    if (!g3_run) { break; }
+    var now = ccall(g3_f[9], "->u32");
+    var dt = fdiv(i2f(now - last), 1000.0); last = now;
+    var a[1]; a[0] = dt;
+    rt_callv(f, 1, a);
+    out_flush();
+    ccall(g3_f[6], "i->v", g3_win);
+  }
+  return NUL;
+}
+fn b_g3_stop(F, self, argc, argv) { g3_run = 0; return NUL; }
+fn scancode_of(n) {
+  var s = S(n); var bl = (n & LOW48)->blen;
+  if (bl == 1) { var c = ld8(s); if (c >= 'a' && c <= 'z') { return 4 + c - 'a'; } if (c >= 'A' && c <= 'Z') { return 4 + c - 'A'; } if (c >= '1' && c <= '9') { return 30 + c - '1'; } if (c == '0') { return 39; } }
+  if (str_eqc(n, "пробел")) { return 44; } if (str_eqc(n, "ввод")) { return 40; } if (str_eqc(n, "выход")) { return 41; } if (str_eqc(n, "стереть")) { return 42; } if (str_eqc(n, "таб")) { return 43; }
+  if (str_eqc(n, "вправо")) { return 79; } if (str_eqc(n, "влево")) { return 80; } if (str_eqc(n, "вниз")) { return 81; } if (str_eqc(n, "вверх")) { return 82; }
+  if (str_eqc(n, "шифт")) { return 225; } if (str_eqc(n, "контрол")) { return 224; }
+  // русская раскладка: ц у к е н … по местам клавиш
+  var ru = "йцукенгшщзхъфывапролджэячсмитьбю"; var en = "qwertyuiop[]asdfghjkl;'zxcvbnm,.";
+  var o[1]; if (bl == 2) { utf8_dec(s, 2, 0, o); var i = 0; var k = 0; var ch[1]; while (i < 64) { var ln = utf8_dec(ru, 64, i, ch); if (ch[0] == o[0]) { var e = ld8(en + k); if (e >= 'a' && e <= 'z') { return 4 + e - 'a'; } return 0; } i += ln; k += 1; } }
+  return 0;
+}
+fn b_g3_klavisha(F, self, argc, argv) {
+  g3_need(); var n = need_str(A0(argc, argv), "клавиша"); var sc = scancode_of(n);
+  if (sc == 0) { rt_failf("неизвестная клавиша «%s»", S(n), 0, 0); }
+  return BOOLV(ld8(g3_keys + sc));
+}
+fn b_g3_mysh(F, self, argc, argv) {
+  g3_need(); var l = list_new(5);
+  list_push(l, i2f(g3_mx)); list_push(l, i2f(g3_my)); list_push(l, BOOLV(g3_mb & 1)); list_push(l, i2f(g3_mdx)); list_push(l, i2f(g3_mdy));
+  return l;
+}
+fn b_g3_zahvat(F, self, argc, argv) { g3_need(); ccall(g3_f[10], "i32->i32", rt_truth(A0(argc, argv))); return NUL; }
+fn b_g3_razmer(F, self, argc, argv) { g3_need(); var l = list_new(2); list_push(l, i2f(g3_w)); list_push(l, i2f(g3_h)); return l; }
+fn b_g3_vremya(F, self, argc, argv) { g3_need(); return fdiv(i2f(ccall(g3_f[9], "->u32")), 1000.0); }
+fn b_g3_snimok(F, self, argc, argv) {
+  g3_need(); var p = need_str(A0(argc, argv), "путь");
+  var w = g3_w; var h = g3_h; var px = xmalloc(w * h * 4 + 4); var fl = xmalloc(w * h * 4 + 4);
+  ccall(g3_f[77], "i32,i32,i32,i32,u32,u32,i->v", 0, 0, w, h, 0x1908, 0x1401, px);
+  var y = 0; while (y < h) { memcpy(fl + (h - 1 - y) * w * 4, px + y * w * 4, w * 4); y += 1; }
+  var s = ccall(g3_f[15], "i,i32,i32,i32,i32,u32,u32,u32,u32->i", fl, w, h, 32, w * 4, 0xFF, 0xFF00, 0xFF0000, 0);
+  var rw = ccall(g3_f[13], "i,i->i", S(p), "wb");
+  if (!s || !rw) { rt_fail("не удалось сохранить снимок"); }
+  ccall(g3_f[14], "i,i,i32->i32", s, rw, 1); ccall(g3_f[16], "i->v", s);
+  free(px); free(fl);
+  return NUL;
+}

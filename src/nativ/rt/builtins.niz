@@ -233,6 +233,7 @@ fn b_razmer(F, self, argc, argv) {
   if (is_t(v, T_STR)) { return i2f((v & LOW48)->clen * 2); }
   if (is_t(v, T_LIST)) { return i2f(LEN(v)); }
   if (is_t(v, T_DICT) || is_t(v, T_SET)) { return i2f(dict_live(v)); }
+  if (is_ref(v)) { return 8.0; }
   if (is_t(v, T_OBJ)) { var l = list_new(8); keys_into(l, (v & LOW48)->fields); var c = (v & LOW48)->ocls; while (is_t(c, T_CLASS)) { keys_into(l, (c & LOW48)->methods); keys_into(l, (c & LOW48)->getters); c = (c & LOW48)->parent; } var u = m_l_unique(0, l, 0, 0); return i2f(LEN(u)); }
   return 0.0;
 }

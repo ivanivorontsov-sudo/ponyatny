@@ -154,10 +154,10 @@ function parseNiz(src, file, plat) {
       const name = ident(); let base = null; if (accept(":")) base = ident();
       expect("{"); const fields = []; if (!is("}")) { do { fields.push(ident()); } while (accept(",")); } expect("}");
       item = { k: "struct", name, base, fields, line: t.line };
-    } else if (is("fn") || (is("inline") && is("fn", 1))) {
-      const inl = accept("inline"); expect("fn");
+    } else if (is("fn") || ((is("inline") || is("cabi")) && is("fn", 1))) {
+      const cabi = accept("cabi"); const inl = cabi ? false : accept("inline"); expect("fn");
       const name = ident(); expect("("); const params = []; if (!is(")")) { do { params.push(ident()); } while (accept(",")); } expect(")");
-      item = { k: "fn", name, params, body: block(), line: t.line, inline: inl };
+      item = { k: "fn", name, params, body: block(), line: t.line, inline: inl, cabi };
     } else if (accept("extern")) {
       const name = ident(); expect("("); const kinds = []; let vararg = false;
       if (!is(")")) { do { if (accept("...")) { vararg = true; break; } kinds.push(ident()); } while (accept(",")); }
@@ -234,10 +234,32 @@ function compileNiz(sources, opts) {
 
   // ----- функция -----
   let F = null; // текущая функция: {locals: Map, frame, params}
+  // «cabi fn»: точка входа по соглашению C (для обратных вызовов из библиотек).
+  // Целые аргументы приходят в регистрах, xmm0–7 сохраняются в rt_cb_x, результат-дробь берётся из rt_cb_xret.
+  function cabiEntry(node, inner) {
+    const np = node.params.length;
+    const regs = plat === "windows" ? [R.rcx, R.rdx, R.r8, R.r9] : [R.rdi, R.rsi, R.rdx, R.rcx, R.r8, R.r9];
+    if (np > 6) err("cabi fn: не больше 6 значений", node);
+    if (!globals.has("rt_cb_x") || !globals.has("rt_cb_xret")) err("cabi fn: нужны global rt_cb_x[8] и rt_cb_xret", node);
+    a.push(R.rbp); a.mov(R.rbp, R.rsp);
+    for (const r of [R.rbx, R.r12, R.r13, R.r14, R.r15, R.rdi, R.rsi]) a.push(r);
+    const X = globals.get("rt_cb_x").off;
+    for (let i = 0; i < 8; i++) { a.movqRX(R.rax, i); a.storeRip({ data: X + 8 * i }, R.rax); }
+    for (let i = 0; i < np; i++) {
+      if (i < regs.length) a.push(regs[i]);
+      else { a.load(R.rax, R.rbp, 48 + 8 * (i - 4)); a.push(R.rax); }
+    }
+    a.call(inner);
+    if (np) a.aluImm("add", R.rsp, 8 * np);
+    a.mov(R.rbx, R.rax); a.loadRip(R.rax, G("rt_cb_xret")); a.movqXR(0, R.rax); a.mov(R.rax, R.rbx);
+    for (const r of [R.rsi, R.rdi, R.r15, R.r14, R.r13, R.r12, R.rbx]) a.pop(r);
+    a.pop(R.rbp); a.ret();
+  }
   function fnCode(node) {
     F = { scopes: [new Map()], frame: 0, loops: [], tries: 0, node };
     node.params.forEach((pn, i) => F.scopes[0].set(pn, { off: 16 + 8 * (node.params.length - 1 - i) }));
-    a.bind(fns.get(node.name).label);
+    if (node.cabi) { a.bind(fns.get(node.name).label); const inner = a.label(); cabiEntry(node, inner); a.bind(inner); }
+    else a.bind(fns.get(node.name).label);
     a.push(R.rbp); a.mov(R.rbp, R.rsp);
     // sub rsp, imm32 (заполним позже)
     a.rex(1, 0, 0, R.rsp); a.byte(0x81); a.byte(0xEC); const frameAt = a.pos; a.d32(0);
@@ -408,6 +430,39 @@ function compileNiz(sources, opts) {
       case "callptr": {
         for (let i = 1; i < A.length; i++) { expr(A[i]); a.push(R.rax); }
         expr(A[0]); a.callR(R.rax); if (A.length > 1) a.aluImm("add", R.rsp, 8 * (A.length - 1)); return true;
+      }
+      case "ffi_raw": {
+        // ffi_raw(fp, ir, xr, stk, xout): вызов C-функции с готовыми регистрами;
+        // ir — 6 (SysV) / 4 (Win64) целых, xr — 8 / 4 вещественных (сырые биты), stk — 12 слов стека, xout ← xmm0
+        need(5);
+        for (const x of A) { expr(x); a.push(R.rax); }
+        const at = (i) => 8 * (4 - i);
+        a.mov(R.rbx, R.rsp);
+        a.aluImm("and", R.rsp, -16);
+        a.load(R.r10, R.rbx, at(3));
+        if (plat === "windows") {
+          a.aluImm("sub", R.rsp, 32 + 8 * 12);
+          for (let j = 0; j < 12; j++) { a.load(R.rax, R.r10, 8 * j); a.store(R.rsp, 32 + 8 * j, R.rax); }
+        } else {
+          for (let j = 11; j >= 0; j--) { a.load(R.rax, R.r10, 8 * j); a.push(R.rax); }
+        }
+        a.load(R.r10, R.rbx, at(2));
+        const nx = plat === "windows" ? 4 : 8;
+        for (let i = 0; i < nx; i++) { a.load(R.rax, R.r10, 8 * i); a.movqXR(i, R.rax); }
+        a.load(R.r10, R.rbx, at(1));
+        const regs = plat === "windows" ? WIN_INT : SYSV_INT;
+        regs.forEach((r, i) => a.load(r, R.r10, 8 * i));
+        a.load(R.r11, R.rbx, at(0));
+        if (plat !== "windows") a.movImm(R.rax, 8);
+        a.callR(R.r11);
+        a.mov(R.r10, R.rax);
+        a.movqRX(R.rax, 0);
+        a.load(R.rcx, R.rbx, at(4));
+        a.store(R.rcx, 0, R.rax);
+        a.mov(R.rax, R.r10);
+        a.mov(R.rsp, R.rbx);
+        a.aluImm("add", R.rsp, 8 * 5);
+        return true;
       }
       case "ccall": {
         // ccall(указатель, "i,f->i", аргументы...)

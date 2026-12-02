@@ -44,6 +44,7 @@ fn show_to(b, v, nested, depth) {
   if (t == T_FN || t == T_CLASS) { sb_cs(b, "функция"); return 0; }
   if (t == T_PTR) { snprintf(nb, 60, "указатель(%p)", v & LOW48); sb_cs(b, nb); return 0; }
   if (t == T_BUF) { snprintf(nb, 60, "буфер(%lld байт)", (v & LOW48)->bsize); sb_cs(b, nb); return 0; }
+  if (t == T_OBJ && is_ref(v)) { sb_cs(b, "ссылка(значение: "); show_to(b, rt_deref(v), 1, depth + 1); sb_add(b, ")", 1); return 0; }
   if (t == T_OBJ) {
     var o = v & LOW48;
     var fv = dict_get(o->fields, rt_K[0]);

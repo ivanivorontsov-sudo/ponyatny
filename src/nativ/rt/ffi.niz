@@ -1,0 +1,250 @@
+// Вызов функций из .so / .dll (FFI), буферы и указатели.
+extern strnlen(i, i) -> i;
+@linux extern dlopen(i, i) -> i from "dl";
+@linux extern dlsym(i, i) -> i from "dl";
+@windows extern LoadLibraryW(i) -> i from "kernel32";
+@windows extern GetProcAddress(i, i) -> i from "kernel32";
+const K_I8 = 1; const K_U8 = 2; const K_I16 = 3; const K_U16 = 4; const K_I32 = 5; const K_U32 = 6; const K_I64 = 7; const K_U64 = 8;
+const K_F32 = 9; const K_F64 = 10; const K_PTR = 11; const K_STR = 12; const K_VOID = 13; const K_BOOL = 14;
+fn ptrv(p) { if (p == 0) { return NUL; } return PTRTAG | (p & LOW48); }
+fn os_dlopen(name) {
+  if (WINDOWS) { var w = wpath(name); var h = LoadLibraryW(w); free(w); return h; }
+  return dlopen(name, 2);
+}
+fn os_dlsym(h, name) { if (WINDOWS) { return GetProcAddress(h, name); } return dlsym(h, name); }
+fn b_biblioteka(F, self, argc, argv) {
+  var v = A0(argc, argv); var l = v;
+  if (is_t(v, T_STR)) { l = rt_list(1, argv); }
+  if (!is_t(l, T_LIST)) { rt_fail("«библиотека» ждёт имя файла библиотеки или список имён"); }
+  var i = 0;
+  while (i < LEN(l)) { var nm = ITEMS(l)[i]; need_str(nm, "имя библиотеки"); var h = os_dlopen(S(nm)); if (h) { return ptrv(h); } i += 1; }
+  rt_failf("не удалось загрузить библиотеку «%s» — установите её в систему", cshow(ITEMS(l)[0]), 0, 0);
+  return NUL;
+}
+fn ffi_kind(s, n) {
+  if (n == 0) { return 0; }
+  if (n == 2 && memcmp(s, "i8", 2) == 0) { return K_I8; } if (n == 2 && memcmp(s, "u8", 2) == 0) { return K_U8; }
+  if (n == 3 && memcmp(s, "i16", 3) == 0) { return K_I16; } if (n == 3 && memcmp(s, "u16", 3) == 0) { return K_U16; }
+  if (n == 3 && memcmp(s, "i32", 3) == 0) { return K_I32; } if (n == 3 && memcmp(s, "u32", 3) == 0) { return K_U32; }
+  if (n == 3 && memcmp(s, "int", 3) == 0) { return K_I32; }
+  if (n == 3 && memcmp(s, "i64", 3) == 0) { return K_I64; } if (n == 3 && memcmp(s, "u64", 3) == 0) { return K_U64; }
+  if (n == 3 && memcmp(s, "f32", 3) == 0) { return K_F32; } if (n == 3 && memcmp(s, "f64", 3) == 0) { return K_F64; }
+  if (n == 5 && memcmp(s, "float", 5) == 0) { return K_F32; } if (n == 6 && memcmp(s, "double", 6) == 0) { return K_F64; }
+  if (n == 3 && memcmp(s, "ptr", 3) == 0) { return K_PTR; } if (n == 3 && memcmp(s, "str", 3) == 0) { return K_STR; }
+  if (n == 1 && ld8(s) == 'v') { return K_VOID; }
+  if (n == 4 && memcmp(s, "void", 4) == 0) { return K_VOID; } if (n == 4 && memcmp(s, "bool", 4) == 0) { return K_BOOL; }
+  return -1;
+}
+// сигнатура "i32(ptr, f32)" → буфер [ret, n, k0...]
+fn ffi_sig(sv) {
+  var s = S(sv); var n = (sv & LOW48)->blen;
+  var k = xmalloc(8 * 40); var i = 0; var st = 0; var cnt = 0;
+  while (i < n && ld8(s + i) != '(') { i += 1; }
+  if (i >= n) { rt_failf("неправильная сигнатура «%s»: нужно так: \"i32(ptr, f32)\"", s, 0, 0); }
+  var e = i; while (e > 0 && ld8(s + e - 1) == ' ') { e -= 1; }
+  var r = ffi_kind(s, e); if (e == 0) { r = K_VOID; }
+  if (r < 0) { rt_failf("неизвестный тип в сигнатуре «%s»", s, 0, 0); }
+  k[0] = r; i += 1;
+  while (i < n) {
+    while (i < n && ld8(s + i) == ' ') { i += 1; }
+    st = i; while (i < n && ld8(s + i) != ',' && ld8(s + i) != ')' && ld8(s + i) != ' ') { i += 1; }
+    var t = ffi_kind(s + st, i - st);
+    while (i < n && ld8(s + i) == ' ') { i += 1; }
+    if (t > 0) { if (cnt >= 38 || t == K_VOID) { rt_failf("неправильная сигнатура «%s»", s, 0, 0); } k[2 + cnt] = t; cnt += 1; }
+    else if (t < 0) { rt_failf("неизвестный тип в сигнатуре «%s»", s, 0, 0); }
+    if (i < n && ld8(s + i) == ')') { break; }
+    i += 1;
+  }
+  k[1] = cnt;
+  return k;
+}
+fn ffi_arg_int(v, k) {
+  if (isnum(v)) { if (fne(v, v)) { return 0; } if (fge(v, 9.2e18)) { return 0x7FFFFFFFFFFFFFFF; } if (fge(v, 0.0)) { return f2i(ftrunc(v)); } return f2i(ftrunc(v)); }
+  if (v == TRUEV) { return 1; } if (v == FALSEV || ISNIL(v)) { return 0; }
+  if ((v >>> 48) == 0xFFFB) { return v & LOW48; }
+  if (is_t(v, T_BUF)) { return (v & LOW48)->bdata; }
+  if (is_t(v, T_STR)) { return S(v); }
+  rt_failf("значение типа «%s» нельзя передать во внешнюю функцию", type_name(v), 0, 0);
+  return 0;
+}
+fn ffi_call(F, self, argc, argv) {
+  var e = ENV(F); var fp = e[0] & LOW48; var k = e[1] & LOW48; k = (k)->bdata;
+  var n = k[1];
+  if (argc != n) { rt_failf("внешняя функция «%s» ждёт значений: %d, а передано: %d", S(e[2]), n, argc); }
+  var ir[6]; var xr[8]; var stk[12]; var xout[1];
+  var j = 0; while (j < 6) { ir[j] = 0; j += 1; } j = 0; while (j < 8) { xr[j] = 0; j += 1; } j = 0; while (j < 12) { stk[j] = 0; j += 1; }
+  var ni = 0; var nx = 0; var ns = 0; var i = 0;
+  while (i < n) {
+    var t = k[2 + i]; var v = argv[i]; var bits = 0; var isf = 0;
+    if (t == K_F64) { bits = rt_num(v, "значение"); isf = 1; }
+    else if (t == K_F32) { bits = f2f32(rt_num(v, "значение")) & 0xFFFFFFFF; isf = 1; }
+    else { bits = ffi_arg_int(v, t); }
+    if (WINDOWS) {
+      if (i < 4) { ir[i] = bits; if (isf) { xr[i] = bits; } }
+      else { if (ns >= 12) { rt_fail("слишком много значений для внешней функции"); } stk[ns] = bits; ns += 1; }
+    } else {
+      if (isf && nx < 8) { xr[nx] = bits; nx += 1; }
+      else if (!isf && ni < 6) { ir[ni] = bits; ni += 1; }
+      else { if (ns >= 12) { rt_fail("слишком много значений для внешней функции"); } stk[ns] = bits; ns += 1; }
+    }
+    i += 1;
+  }
+  var r = ffi_raw(fp, ir, xr, stk, xout);
+  var rk = k[0];
+  if (rk == K_VOID) { return NUL; }
+  if (rk == K_F64) { return xout[0]; }
+  if (rk == K_F32) { return f32tof(xout[0] & 0xFFFFFFFF); }
+  if (rk == K_I32) { r = r & 0xFFFFFFFF; if (r & 0x80000000) { r = r - 0x100000000; } return i2f(r); }
+  if (rk == K_U32) { return i2f(r & 0xFFFFFFFF); }
+  if (rk == K_I8) { r = r & 0xFF; if (r & 0x80) { r -= 0x100; } return i2f(r); }
+  if (rk == K_U8) { return i2f(r & 0xFF); }
+  if (rk == K_I16) { r = r & 0xFFFF; if (r & 0x8000) { r -= 0x10000; } return i2f(r); }
+  if (rk == K_U16) { return i2f(r & 0xFFFF); }
+  if (rk == K_BOOL) { return BOOLV(r & 0xFF); }
+  if (rk == K_PTR) { return ptrv(r); }
+  if (rk == K_STR) { if (r == 0) { return NUL; } return cstr(r); }
+  return i2f(r);
+}
+fn buf_new(size, data, owned) { var p = gc_alloc(T_BUF); p->bsize = size; p->bdata = data; p->bowned = owned; return HV(p); }
+fn b_vneshnyaya(F, self, argc, argv) {
+  var lib = A0(argc, argv); var nm = A1(argc, argv); var sg = ARG(argc, argv, 2);
+  need_str(nm, "имя функции"); need_str(sg, "сигнатура");
+  if ((lib >>> 48) != 0xFFFB) { rt_fail("первым значением «внешняя_функция» ждёт библиотеку из «библиотека(…)»"); }
+  var fp = os_dlsym(lib & LOW48, S(nm));
+  if (fp == 0) { rt_failf("в библиотеке нет функции «%s»", S(nm), 0, 0); }
+  var k = ffi_sig(sg);
+  var f = rt_fn(ffi_call, 3, S(nm), 0, 99);
+  var e = ENV(f); e[0] = ptrv(fp); e[2] = nm;
+  e[1] = buf_new(320, k, 1);
+  return f;
+}
+// указатель на функцию → вызываемое значение
+fn b_funkciya_po_adresu(F, self, argc, argv) {
+  var p = A0(argc, argv); var sg = A1(argc, argv); need_str(sg, "сигнатура");
+  if ((p >>> 48) != 0xFFFB) { rt_fail("«функция_по_адресу» ждёт указатель"); }
+  var k = ffi_sig(sg);
+  var f = rt_fn(ffi_call, 3, "внешняя", 0, 99);
+  var e = ENV(f); e[0] = p; e[2] = cstr("внешняя"); e[1] = buf_new(320, k, 1);
+  return f;
+}
+// ---- буферы ----
+fn b_bufer(F, self, argc, argv) {
+  var n = rt_num(A0(argc, argv), "размер буфера");
+  if (flt(n, 0.0) || fgt(n, 2.0e9)) { rt_fail("размер буфера должен быть от 0 до 2 000 000 000 байт"); }
+  var sz = f2i(ftrunc(n)); var d = calloc(sz + 8, 1);
+  return buf_new(sz, d, 1);
+}
+fn buf_list(argc, argv, t, w) {
+  var l = rt_iter(A0(argc, argv)); var n = LEN(l);
+  var b = buf_new(n * w, calloc(n * w + 8, 1), 1);
+  var i = 0; while (i < n) { buf_put((b & LOW48)->bdata, i * w, t, ITEMS(l)[i]); i += 1; }
+  return b;
+}
+fn b_bufer_f32(F, self, argc, argv) { return buf_list(argc, argv, K_F32, 4); }
+fn b_bufer_f64(F, self, argc, argv) { return buf_list(argc, argv, K_F64, 8); }
+fn b_bufer_i32(F, self, argc, argv) { return buf_list(argc, argv, K_I32, 4); }
+fn b_bufer_u16(F, self, argc, argv) { return buf_list(argc, argv, K_U16, 2); }
+fn b_bufer_u8(F, self, argc, argv) { return buf_list(argc, argv, K_U8, 1); }
+fn buf_width(t) { if (t == K_I8 || t == K_U8 || t == K_BOOL) { return 1; } if (t == K_I16 || t == K_U16) { return 2; } if (t == K_I32 || t == K_U32 || t == K_F32) { return 4; } return 8; }
+fn buf_put(d, off, t, v) {
+  if (t == K_F64) { st(d + off, rt_num(v, "значение")); return 0; }
+  if (t == K_F32) { st32(d + off, f2f32(rt_num(v, "значение"))); return 0; }
+  var x = ffi_arg_int(v, t); var w = buf_width(t);
+  if (w == 1) { st8(d + off, x); } else if (w == 2) { st16(d + off, x); } else if (w == 4) { st32(d + off, x); } else { st(d + off, x); }
+  return 0;
+}
+fn buf_get(d, off, t) {
+  if (t == K_F64) { return ld(d + off); }
+  if (t == K_F32) { return f32tof(ld32(d + off)); }
+  if (t == K_PTR) { return ptrv(ld(d + off)); }
+  if (t == K_STR) { var p = ld(d + off); if (p == 0) { return NUL; } return cstr(p); }
+  if (t == K_I8) { var a = ld8(d + off); if (a & 0x80) { a -= 0x100; } return i2f(a); }
+  if (t == K_U8) { return i2f(ld8(d + off)); }
+  if (t == K_I16) { var b = ld16(d + off); if (b & 0x8000) { b -= 0x10000; } return i2f(b); }
+  if (t == K_U16) { return i2f(ld16(d + off)); }
+  if (t == K_I32) { return i2f(lds32(d + off)); }
+  if (t == K_U32) { return i2f(ld32(d + off)); }
+  if (t == K_BOOL) { return BOOLV(ld8(d + off)); }
+  return i2f(ld(d + off));
+}
+fn buf_args(self, argc, argv, what) {
+  var tv = ARG(argc, argv, 0); need_str(tv, "тип");
+  var t = ffi_kind(S(tv), (tv & LOW48)->blen);
+  if (t <= 0 || t == K_VOID) { rt_failf("неизвестный тип «%s» (можно i8 u8 i16 u16 i32 u32 i64 u64 f32 f64 ptr str bool)", S(tv), 0, 0); }
+  var o = rt_num(ARG(argc, argv, 1), "смещение");
+  var off = f2i(ftrunc(o)); var w = buf_width(t);
+  if (flt(o, 0.0) || off + w > (self & LOW48)->bsize) { rt_failf("смещение %d за пределами буфера (размер %d байт)", off, (self & LOW48)->bsize, 0); }
+  rt_tmp[10] = t; return off;
+}
+fn m_buf_write(F, self, argc, argv) { var off = buf_args(self, argc, argv, "запиши"); buf_put((self & LOW48)->bdata, off, rt_tmp[10], ARG(argc, argv, 2)); return self; }
+fn m_buf_read(F, self, argc, argv) { var off = buf_args(self, argc, argv, "читай"); return buf_get((self & LOW48)->bdata, off, rt_tmp[10]); }
+fn m_buf_size(F, self, argc, argv) { return i2f((self & LOW48)->bsize); }
+fn m_buf_addr(F, self, argc, argv) { var o = 0; if (argc > 0) { o = f2i(ftrunc(rt_num(argv[0], "смещение"))); } return ptrv((self & LOW48)->bdata + o); }
+fn m_buf_str(F, self, argc, argv) { var o = 0; if (argc > 0) { o = f2i(ftrunc(rt_num(argv[0], "смещение"))); } if (o < 0 || o >= (self & LOW48)->bsize) { return cstr(""); } return strn((self & LOW48)->bdata + o, strnlen((self & LOW48)->bdata + o, (self & LOW48)->bsize - o)); }
+fn m_buf_list(F, self, argc, argv) {
+  var tv = ARG(argc, argv, 0); need_str(tv, "тип"); var t = ffi_kind(S(tv), (tv & LOW48)->blen);
+  if (t <= 0 || t == K_VOID) { rt_fail("неизвестный тип элементов буфера"); }
+  var w = buf_width(t); var n = (self & LOW48)->bsize / w; var l = list_new(n); var i = 0;
+  while (i < n) { list_push(l, buf_get((self & LOW48)->bdata, i * w, t)); i += 1; }
+  return l;
+}
+// чтение памяти по указателю (для структур, которые вернула внешняя функция)
+fn b_po_adresu(F, self, argc, argv) {
+  var p = A0(argc, argv); var n = rt_num(A1(argc, argv), "размер");
+  if ((p >>> 48) != 0xFFFB) { rt_fail("«по_адресу» ждёт указатель"); }
+  return buf_new(f2i(ftrunc(n)), p & LOW48, 0);
+}
+fn init_buf_methods() {
+  var d = dict_new(0); rt_M[5] = d;
+  reg(d, "запиши", m_buf_write); reg(d, "читай", m_buf_read); reg(d, "размер", m_buf_size); reg(d, "адрес", m_buf_addr);
+  reg(d, "строка", m_buf_str); reg(d, "список", m_buf_list);
+  return 0;
+}
+// ---- обратные вызовы: библиотека вызывает функцию Понятного ----
+global rt_cb_x[8]; global rt_cb_xret;
+global rt_cb_list;           // список [функция, сигнатура-буфер] по слотам (корень для сборщика мусора)
+global rt_cb_n;
+fn ffi_cb(slot, a0, a1, a2, a3, a4, a5) {
+  var ent = ITEMS(rt_cb_list)[slot]; var f = ITEMS(ent)[0]; var k = ((ITEMS(ent)[1]) & LOW48)->bdata;
+  var n = k[1]; var ia[6]; ia[0] = a0; ia[1] = a1; ia[2] = a2; ia[3] = a3; ia[4] = a4; ia[5] = a5;
+  var av = xmalloc(8 * (n + 1)); var i = 0; var ni = 0; var nx = 0;
+  while (i < n) {
+    var t = k[2 + i]; var bits = 0; var v = NUL;
+    if (t == K_F64 || t == K_F32) { if (WINDOWS) { bits = rt_cb_x[i]; } else { bits = rt_cb_x[nx]; nx += 1; } if (t == K_F32) { v = f32tof(bits & 0xFFFFFFFF); } else { v = bits; } }
+    else { if (WINDOWS) { bits = ia[i]; } else { bits = ia[ni]; ni += 1; }
+      if (t == K_I32) { bits = bits & 0xFFFFFFFF; if (bits & 0x80000000) { bits -= 0x100000000; } v = i2f(bits); }
+      else if (t == K_U32) { v = i2f(bits & 0xFFFFFFFF); } else if (t == K_U8) { v = i2f(bits & 0xFF); } else if (t == K_I8) { bits = bits & 0xFF; if (bits & 0x80) { bits -= 0x100; } v = i2f(bits); }
+      else if (t == K_U16) { v = i2f(bits & 0xFFFF); } else if (t == K_I16) { bits = bits & 0xFFFF; if (bits & 0x8000) { bits -= 0x10000; } v = i2f(bits); }
+      else if (t == K_BOOL) { v = BOOLV(bits & 0xFF); } else if (t == K_PTR) { v = ptrv(bits); } else if (t == K_STR) { if (bits) { v = cstr(bits); } } else { v = i2f(bits); } }
+    av[i] = v; i += 1;
+  }
+  var r = rt_callv(f, n, av); free(av);
+  var rk = k[0]; rt_cb_xret = 0;
+  if (rk == K_VOID) { return 0; }
+  if (rk == K_F64) { rt_cb_xret = rt_num(r, "результат"); return 0; }
+  if (rk == K_F32) { rt_cb_xret = f2f32(rt_num(r, "результат")) & 0xFFFFFFFF; return 0; }
+  return ffi_arg_int(r, rk);
+}
+cabi fn ffi_cb0(a, b, c, d, e, f) { return ffi_cb(0, a, b, c, d, e, f); }
+cabi fn ffi_cb1(a, b, c, d, e, f) { return ffi_cb(1, a, b, c, d, e, f); }
+cabi fn ffi_cb2(a, b, c, d, e, f) { return ffi_cb(2, a, b, c, d, e, f); }
+cabi fn ffi_cb3(a, b, c, d, e, f) { return ffi_cb(3, a, b, c, d, e, f); }
+cabi fn ffi_cb4(a, b, c, d, e, f) { return ffi_cb(4, a, b, c, d, e, f); }
+cabi fn ffi_cb5(a, b, c, d, e, f) { return ffi_cb(5, a, b, c, d, e, f); }
+cabi fn ffi_cb6(a, b, c, d, e, f) { return ffi_cb(6, a, b, c, d, e, f); }
+cabi fn ffi_cb7(a, b, c, d, e, f) { return ffi_cb(7, a, b, c, d, e, f); }
+fn b_obratnyj_vyzov(F, self, argc, argv) {
+  var f = A0(argc, argv); var sg = A1(argc, argv);
+  if (!is_t(f, T_FN)) { rt_fail("«обратный_вызов» ждёт функцию и сигнатуру, например обратный_вызов(сравни, \"i32(ptr, ptr)\")"); }
+  need_str(sg, "сигнатура");
+  var k = ffi_sig(sg);
+  if (k[1] > 6 || (WINDOWS && k[1] > 4)) { rt_fail("у обратного вызова может быть не больше 6 значений (в Windows — 4)"); }
+  if (rt_cb_n >= 8) { rt_fail("обратных вызовов может быть не больше 8 на программу"); }
+  if (!rt_cb_list) { rt_cb_list = list_new(8); gc_root(&rt_cb_list, 1); }
+  var ent = list_new(2); list_push(ent, f); list_push(ent, buf_new(320, k, 1));
+  list_push(rt_cb_list, ent);
+  var s = rt_cb_n; rt_cb_n += 1; var p = 0;
+  if (s == 0) { p = &ffi_cb0; } else if (s == 1) { p = &ffi_cb1; } else if (s == 2) { p = &ffi_cb2; } else if (s == 3) { p = &ffi_cb3; }
+  else if (s == 4) { p = &ffi_cb4; } else if (s == 5) { p = &ffi_cb5; } else if (s == 6) { p = &ffi_cb6; } else { p = &ffi_cb7; }
+  return ptrv(p);
+}

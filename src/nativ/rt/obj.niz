@@ -219,7 +219,7 @@ global rt_M[8]; // таблицы функций: 0 строка, 1 список
 fn methods_for(o) {
   if (isnum(o)) { return rt_M[4]; }
   var t = vtype(o);
-  if (t == T_STR) { return rt_M[0]; } if (t == T_LIST) { return rt_M[1]; } if (t == T_DICT) { return rt_M[2]; } if (t == T_SET) { return rt_M[3]; }
+  if (t == T_STR) { return rt_M[0]; } if (t == T_LIST) { return rt_M[1]; } if (t == T_DICT) { return rt_M[2]; } if (t == T_SET) { return rt_M[3]; } if (t == T_BUF) { return rt_M[5]; }
   return UNDEF;
 }
 fn find_method(o, k) { var t = methods_for(o); if (t == UNDEF) { return UNDEF; } return dict_get(t, k); }
