@@ -79,6 +79,7 @@ ponyatny перевести программа.pon --в python --латиниц�
 | Что | Откуда | Лицензия | Текст |
 |---|---|---|---|
 | acorn | разбор JavaScript в переводчике и песочнице | MIT | `licenses/acorn-LICENSE.txt` |
+| JetBrains Mono 2.304 | шрифт песочницы (редактор, вывод, текст в окнах), встроен в страницу | SIL OFL 1.1 | `licenses/JetBrainsMono-OFL.txt` |
 | Node.js | среда внутри `ponyatny.exe`, `ponyatny-linux` и собранных программ | MIT и лицензии встроенных библиотек | `licenses/node-LICENSE.txt` |
 | heapq, bisect, statistics, colorsys, textwrap (Python 3.12) | переведены в `стд/куча`, `стд/поиск`, `стд/статистика`, `стд/цвет`, `стд/текст` | PSF License 2.0 | `licenses/python-PSF-LICENSE.txt` |
 | Easing Equations (Robert Penner) | переведены в `стд/плавность` | BSD 3-Clause | `licenses/penner-easing-BSD.txt` |

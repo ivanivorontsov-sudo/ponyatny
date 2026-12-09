@@ -43,7 +43,7 @@
     function ensureBox() {
       if (box) return;
       box = doc.createElement("div");
-      box.style.cssText = "font:15px system-ui,sans-serif;color:#222";
+      box.style.cssText = "font:15px 'JetBrains Mono',system-ui,sans-serif;color:#222";
       (hooks.mount || doc.body || doc.documentElement).appendChild(box);
       panel = doc.createElement("div");
       panel.style.cssText = "display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:6px 0";
@@ -90,7 +90,19 @@
       "прямоугольник": (x, y, w, h, c, fill) => { ensureCanvas(); if (fill === false) { g.strokeStyle = color(c, "#fff"); g.strokeRect(x, y, w, h); } else { g.fillStyle = color(c, "#fff"); g.fillRect(x, y, w, h); } return null; },
       "круг": (x, y, r, c, fill) => { ensureCanvas(); g.beginPath(); g.arc(x, y, Math.max(0, r), 0, Math.PI * 2); if (fill === false) { g.strokeStyle = color(c, "#fff"); g.stroke(); } else { g.fillStyle = color(c, "#fff"); g.fill(); } return null; },
       "линия": (x1, y1, x2, y2, c, w) => { ensureCanvas(); g.beginPath(); g.moveTo(x1, y1); g.lineTo(x2, y2); g.strokeStyle = color(c, "#fff"); g.lineWidth = w || 1; g.stroke(); return null; },
-      "рисуй_текст": (x, y, t, c, size) => { ensureCanvas(); g.fillStyle = color(c, "#fff"); g.font = (size || 16) + "px system-ui,sans-serif"; g.textBaseline = "top"; g.fillText(R0.show ? R0.show(t) : String(t), x, y); return null; },
+      "рисуй_текст": (a, b, c, d, e) => {
+        ensureCanvas();
+        const isNum = (v) => typeof v === "number" && Number.isFinite(v);
+        let x = a, y = b, t = c, col = d, size = e;
+        if (!isNum(a) && a !== undefined && a !== null && isNum(b) && isNum(c)) { t = a; x = b; y = c; }
+        if (typeof x !== "number" || !Number.isFinite(x)) fail("«x» в «рисуй_текст» должно быть числом: рисуй_текст(x, y, текст) или рисуй_текст(текст, x, y)");
+        if (typeof y !== "number" || !Number.isFinite(y)) fail("«y» в «рисуй_текст» должно быть числом: рисуй_текст(x, y, текст) или рисуй_текст(текст, x, y)");
+        g.fillStyle = color(col, "#fff");
+        g.font = (typeof size === "number" && size > 0 ? size : 16) + "px 'JetBrains Mono', system-ui, sans-serif";
+        g.textBaseline = "top";
+        g.fillText(R0.show ? R0.show(t) : String(t), x, y);
+        return null;
+      },
       "картинка": (src, x, y, w, h) => {
         ensureCanvas();
         const key = String(src);
@@ -133,6 +145,7 @@
         return f(...args);
       },
       busy() { return !stopped && (!!frameFn || clickFns.length > 0 || keyFns.length > 0 || widgets.some((w) => w.kind === "кнопка")); },
+      opened() { return !!box; },
       stop,
     };
   }
