@@ -10,6 +10,7 @@
 | gl-matrix (Brandon Jones, Colin MacKenzie IV) | формулы матриц (перспектива, вид, повороты) переведены на «Понятный»: `стд/3д` | MIT, `licenses/gl-matrix-LICENSE.txt` |
 | SDL2 (Sam Lantinga и др.) | нативные 3D-программы загружают системную `libSDL2-2.0.so.0` или `SDL2.dll` рядом с программой; в «Понятный» и релизы не входит | zlib, `licenses/SDL2-zlib-LICENSE.txt` |
 | GNU Unifont 15.1.05 (Roman Czyborra, Paul Hardy и др.) | 335 глифов 8×16 (латиница, кириллица, знаки) встроены в `src/nativ/rt/shrift.niz` — шрифт окон нативной сборки | SIL OFL 1.1, `licenses/unifont-OFL.txt` |
+| JetBrains Mono 2.304 (The JetBrains Mono Project Authors) | встроен в страницу песочницы (`public/index.html`, data:URI) — шрифт редактора, вывода и текста в окнах песочницы (`рисуй_текст`); исходный файл `fonts/JetBrainsMono-Regular.woff2` | SIL OFL 1.1, `licenses/JetBrainsMono-OFL.txt` |
 | SDL2_image | PNG и JPG в нативных окнах; загружается из системы, если есть; не входит | zlib, `licenses/SDL2-zlib-LICENSE.txt` |
 | OpenGL-драйвер системы (например, Mesa) | нативное 3D; функции загружаются через `SDL_GL_GetProcAddress` | MIT (Mesa); в «Понятный» не входит |
 | glibc (Linux), msvcrt.dll и kernel32.dll (Windows) | нативные программы подключают системную библиотеку C динамически; она не копируется в программу | LGPL 2.1+ (glibc) / компоненты Windows |

@@ -193,7 +193,12 @@ fn b_liniya(F, self, argc, argv) {
 }
 fn b_risuj_tekst(F, self, argc, argv) {
   g2_canvas_need();
-  var x = NF(A0(argc, argv), "x"); var y = NF(ARG(argc, argv, 1), "y"); var t = rt_show(ARG(argc, argv, 2));
+  // порядок как в примерах: рисуй_текст(x, y, текст, …); принимается и порядок из документации: рисуй_текст(текст, x, y, …)
+  var a0 = A0(argc, argv); var a1 = ARG(argc, argv, 1); var a2 = ARG(argc, argv, 2);
+  var x; var y; var tv;
+  if (!isnum(a0) && a0 != UNDEF && a0 != NUL && isnum(a1) && isnum(a2)) { tv = a0; x = a1; y = a2; }
+  else { x = NF(a0, "x"); y = NF(a1, "y"); tv = a2; }
+  var t = rt_show(tv);
   var sz = ARG(argc, argv, 4); var size = 16.0; if (isnum(sz) && fgt(sz, 0.0)) { size = sz; }
   if (!g2_color(ARG(argc, argv, 3), 0xffffff)) { return NUL; }
   g2_text(x, y, S(t), g2_r, g2_g, g2_b, size);

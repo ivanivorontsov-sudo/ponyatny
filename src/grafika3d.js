@@ -151,6 +151,7 @@
     return {
       call(name, a, R) { R0 = R; const f = F[name]; if (!f) fail("нет 3D-функции «" + name + "»"); return f(...a); },
       busy() { return !!frameFn && !stopped; },
+      opened() { return !!cv; },
       stop,
     };
   }
