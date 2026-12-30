@@ -128,10 +128,10 @@ test("графика и игры: вызовы уходят в хост окна
   assert.equal(r.out.trim(), "5");
 });
 
-test("версия 3.0.0", () => {
-  assert.equal(Y.VERSION, "3.0.0");
-  assert.equal(require("../package.json").version, "3.0.0");
-  assert.match(cp.execFileSync(process.execPath, [CLI, "--version"], { encoding: "utf8" }), /3\.0\.0/);
+test("версия 3.0.1", () => {
+  assert.equal(Y.VERSION, "3.0.1");
+  assert.equal(require("../package.json").version, "3.0.1");
+  assert.match(cp.execFileSync(process.execPath, [CLI, "--version"], { encoding: "utf8" }), /3\.0\.1/);
 });
 
 test("сборка под iOS: проект Xcode без ключей в файлах", () => {

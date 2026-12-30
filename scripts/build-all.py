@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Node-free build script for Понятный 3.0.0:
+Node-free build script for Понятный 3.0.1:
 - Generates src/std.js, src/nativ/rt-sborka.js, src/licenzii.js
 - Updates public/ (web playground) without Node.js/npm/terser
 - Bundles compiler into build/ponyatny_core_embed.h

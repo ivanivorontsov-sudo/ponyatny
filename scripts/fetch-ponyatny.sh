@@ -4,7 +4,7 @@
 set -euo pipefail
 DEST="${1:-bin}"
 REPO="${PONYATNY_REPO:-ivanivorontsov-sudo/ponyatny}"
-TAG="${PONYATNY_TAG:-v3.0.0}"
+TAG="${PONYATNY_TAG:-v3.0.1}"
 mkdir -p "$DEST"
 cd "$DEST"
 gh release download "$TAG" -R "$REPO" --clobber -p 'ponyatny*' -p SHA256SUMS.txt

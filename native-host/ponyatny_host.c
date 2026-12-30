@@ -13,6 +13,7 @@
   #define WIN32_LEAN_AND_MEAN
   #endif
   #include <windows.h>
+  #include <shellapi.h>
   #include <direct.h>
   #include <io.h>
   #include <process.h>
@@ -28,11 +29,57 @@
 #endif
 
 #include "quickjs.h"
+
+#ifdef _WIN32
+/* Пути из JS приходят в UTF-8; fopen/stat в msvcrt ждут ANSI — переводим в UTF-16 и зовём широкие функции. */
+static wchar_t *pon_wide(const char *u) {
+  int n = MultiByteToWideChar(CP_UTF8, 0, u, -1, NULL, 0);
+  if (n <= 0) return NULL;
+  wchar_t *w = (wchar_t *)malloc((size_t)n * sizeof(wchar_t));
+  if (w) MultiByteToWideChar(CP_UTF8, 0, u, -1, w, n);
+  return w;
+}
+static char *pon_utf8(const wchar_t *w) {
+  int n = WideCharToMultiByte(CP_UTF8, 0, w, -1, NULL, 0, NULL, NULL);
+  if (n <= 0) return NULL;
+  char *u = (char *)malloc((size_t)n);
+  if (u) WideCharToMultiByte(CP_UTF8, 0, w, -1, u, n, NULL, NULL);
+  return u;
+}
+#define fopen(p, m) pon_wfopen(p, m)
+static FILE *pon_wfopen(const char *p, const char *m) {
+  wchar_t *wp = pon_wide(p), *wm = pon_wide(m);
+  FILE *f = (wp && wm) ? _wfopen(wp, wm) : NULL;
+  free(wp); free(wm);
+  return f;
+}
+#define stat(p, st) pon_wstat(p, st)
+static int pon_wstat(const char *p, struct stat *st) {
+  wchar_t *wp = pon_wide(p);
+  int r = wp ? _wstat(wp, (struct _stat *)st) : -1;
+  free(wp);
+  return r;
+}
+#endif
+
 #include "ponyatny_core_embed.h"
 
 static int g_exit_code = 0;
 static int g_exited = 0;
 static int g_argc = 0;
+
+#ifdef _WIN32
+#include <wchar.h>
+static int pon_wmkdir(const char *p) { wchar_t *w = pon_wide(p); int r = w ? _wmkdir(w) : -1; free(w); return r; }
+static int pon_wrmdir(const char *p) { wchar_t *w = pon_wide(p); int r = w ? _wrmdir(w) : -1; free(w); return r; }
+static int pon_wremove(const char *p) { wchar_t *w = pon_wide(p); int r = w ? _wremove(w) : -1; free(w); return r; }
+#define _mkdir(p) pon_wmkdir(p)
+#define _rmdir(p) pon_wrmdir(p)
+#define remove(p) pon_wremove(p)
+#endif
+#ifdef _WIN32
+static const char *pon_fn(const wchar_t *w) { static char bufs[4][1024]; static int k = 0; k = (k + 1) & 3; char *u = pon_utf8(w); if (!u) return ""; snprintf(bufs[k], sizeof(bufs[k]), "%s", u); free(u); return bufs[k]; }
+#endif
 static char **g_argv = NULL;
 
 static JSValue js_stdout_write(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
@@ -201,15 +248,17 @@ static JSValue js_readdir(JSContext *ctx, JSValueConst this_val, int argc, JSVal
   size_t plen = strlen(p);
   char *pat = (char *)malloc(plen + 4);
   sprintf(pat, "%s\\*", p);
-  WIN32_FIND_DATAA fd;
-  HANDLE h = FindFirstFileA(pat, &fd);
+  WIN32_FIND_DATAW fd;
+  wchar_t *wpat = pon_wide(pat);
+  HANDLE h = wpat ? FindFirstFileW(wpat, &fd) : INVALID_HANDLE_VALUE;
+  free(wpat);
   free(pat);
   if (h != INVALID_HANDLE_VALUE) {
     do {
-      if (strcmp(fd.cFileName, ".") != 0 && strcmp(fd.cFileName, "..") != 0) {
-        JS_SetPropertyUint32(ctx, arr, idx++, JS_NewString(ctx, fd.cFileName));
+      if (strcmp(pon_fn(fd.cFileName), ".") != 0 && strcmp(pon_fn(fd.cFileName), "..") != 0) {
+        JS_SetPropertyUint32(ctx, arr, idx++, JS_NewString(ctx, pon_fn(fd.cFileName)));
       }
-    } while (FindNextFileA(h, &fd));
+    } while (FindNextFileW(h, &fd));
     FindClose(h);
   }
 #else
@@ -266,18 +315,20 @@ static void rmrf_c(const char *p) {
     size_t plen = strlen(p);
     char *pat = (char *)malloc(plen + 4);
     sprintf(pat, "%s\\*", p);
-    WIN32_FIND_DATAA fd;
-    HANDLE h = FindFirstFileA(pat, &fd);
+    WIN32_FIND_DATAW fd;
+    wchar_t *wpat = pon_wide(pat);
+    HANDLE h = wpat ? FindFirstFileW(wpat, &fd) : INVALID_HANDLE_VALUE;
+    free(wpat);
     free(pat);
     if (h != INVALID_HANDLE_VALUE) {
       do {
-        if (strcmp(fd.cFileName, ".") != 0 && strcmp(fd.cFileName, "..") != 0) {
-          char *sub = (char *)malloc(plen + strlen(fd.cFileName) + 4);
-          sprintf(sub, "%s\\%s", p, fd.cFileName);
+        if (strcmp(pon_fn(fd.cFileName), ".") != 0 && strcmp(pon_fn(fd.cFileName), "..") != 0) {
+          char *sub = (char *)malloc(plen + strlen(pon_fn(fd.cFileName)) + 4);
+          sprintf(sub, "%s\\%s", p, pon_fn(fd.cFileName));
           rmrf_c(sub);
           free(sub);
         }
-      } while (FindNextFileA(h, &fd));
+      } while (FindNextFileW(h, &fd));
       FindClose(h);
     }
     _rmdir(p);
@@ -331,7 +382,14 @@ static JSValue js_cwd(JSContext *ctx, JSValueConst this_val, int argc, JSValueCo
   (void)this_val; (void)argc; (void)argv;
   char buf[4096];
 #ifdef _WIN32
-  if (!_getcwd(buf, sizeof(buf))) return JS_NewString(ctx, ".");
+  {
+    wchar_t wb[4096];
+    if (!_wgetcwd(wb, 4096)) return JS_NewString(ctx, ".");
+    char *u = pon_utf8(wb);
+    JSValue v = JS_NewString(ctx, u ? u : ".");
+    free(u);
+    return v;
+  }
 #else
   if (!getcwd(buf, sizeof(buf))) return JS_NewString(ctx, ".");
 #endif
@@ -342,8 +400,9 @@ static JSValue js_tmpdir(JSContext *ctx, JSValueConst this_val, int argc, JSValu
   (void)this_val; (void)argc; (void)argv;
 #ifdef _WIN32
   char buf[MAX_PATH];
-  DWORD n = GetTempPathA(MAX_PATH, buf);
-  if (n > 0 && n < MAX_PATH) return JS_NewString(ctx, buf);
+  wchar_t wbuf[MAX_PATH];
+  DWORD n = GetTempPathW(MAX_PATH, wbuf);
+  if (n > 0 && n < MAX_PATH) { char *u = pon_utf8(wbuf); JSValue v = JS_NewString(ctx, u ? u : "C:\\Windows\\Temp"); free(u); return v; }
   return JS_NewString(ctx, "C:\\Windows\\Temp");
 #else
   const char *t = getenv("TMPDIR");
@@ -390,7 +449,17 @@ static JSValue js_spawn_sync(JSContext *ctx, JSValueConst this_val, int argc, JS
   }
   int status = -1;
 #ifdef _WIN32
-  status = (int)_spawnvp(_P_WAIT, cmd, (const char *const *)cargs);
+  {
+    /* UTF-8 -> UTF-16: запуск собранной программы с кириллицей в пути (например, временная папка пользователя «Иван»). */
+    wchar_t *wcmd = pon_wide(cmd);
+    wchar_t **wargs = (wchar_t **)calloc(n + 2, sizeof(wchar_t *));
+    for (uint32_t i = 0; i <= n; i++) wargs[i] = pon_wide(cargs[i]);
+    wargs[n + 1] = NULL;
+    status = (wcmd && wargs) ? (int)_wspawnvp(_P_WAIT, wcmd, (const wchar_t *const *)wargs) : -1;
+    for (uint32_t i = 0; i <= n; i++) free(wargs[i]);
+    free(wargs);
+    free(wcmd);
+  }
 #else
   pid_t pid = fork();
   if (pid == 0) {
@@ -448,6 +517,18 @@ int main(int argc, char **argv) {
 #ifdef _WIN32
   SetConsoleOutputCP(65001);
   SetConsoleCP(65001);
+  /* Аргументы командной строки — из UTF-16, чтобы кириллица не зависела от кодовой страницы ANSI. */
+  {
+    int wargc = 0;
+    wchar_t **wargv = CommandLineToArgvW(GetCommandLineW(), &wargc);
+    if (wargv && wargc > 0) {
+      char **uargv = (char **)calloc((size_t)wargc + 1, sizeof(char *));
+      for (int i = 0; i < wargc; i++) uargv[i] = pon_utf8(wargv[i]);
+      argv = uargv;
+      argc = wargc;
+      LocalFree(wargv);
+    }
+  }
 #endif
   g_argc = argc;
   g_argv = argv;

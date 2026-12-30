@@ -20,7 +20,7 @@ def check(name, cond, detail=""):
 
 # 1. Version
 r = run_cmd([str(BIN), "версия"])
-check("версия 3.0.0", r.returncode == 0 and "3.0.0" in r.stdout, r.stdout + r.stderr)
+check("версия 3.0.1", r.returncode == 0 and "3.0.1" in r.stdout, r.stdout + r.stderr)
 
 # 2. All console examples: native binary output == embedded run output (ZERO Node.js!)
 CONSOLE_EXAMPLES = [
