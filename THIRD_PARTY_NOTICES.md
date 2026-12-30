@@ -3,7 +3,7 @@
 | Компонент | Где используется | Лицензия |
 |---|---|---|
 | acorn | разбор JavaScript в переводчике и песочнице | MIT, `licenses/acorn-LICENSE.txt` |
-| Node.js | среда выполнения внутри `ponyatny.exe`, `ponyatny-linux` и программ, собранных командой `собрать` | MIT и лицензии встроенных библиотек, `licenses/node-LICENSE.txt` |
+| QuickJS-ng 0.19.0 (Fabrice Bellard, Charlie Gordon, Ben Noordhuis, Saúl Ibarra Corretgé) | встроенный движок автономного компилятора `ponyatny-linux` и `ponyatny.exe` (вместо Node.js, размер ~2,1 МБ) | MIT, `licenses/quickjs-ng-MIT.txt` |
 | Python 3.12: heapq, bisect, statistics, colorsys, textwrap | переведены на «Понятный» и встроены в компилятор как `стд/куча`, `стд/поиск`, `стд/статистика`, `стд/цвет`, `стд/текст` | PSF License 2.0, © Python Software Foundation, `licenses/python-PSF-LICENSE.txt` |
 | Easing Equations (Robert Penner) | переведены на «Понятный»: `стд/плавность` | BSD 3-Clause, `licenses/penner-easing-BSD.txt` |
 | Victor.js (Max Kueng, George Crabtree) | основные методы переведены на «Понятный»: `стд/вектор` | MIT, `licenses/victor-LICENSE.txt` |

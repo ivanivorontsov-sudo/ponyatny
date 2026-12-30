@@ -11,9 +11,11 @@ class NativeError extends Error {
   constructor(msg, node) { super(msg); this.line = node && node.line; this.col = node && node.col; this.file = node && node.file; this.pureMessage = msg; }
 }
 
+const _utf8 = (s) => { const out = []; for (let i = 0; i < s.length; i++) { let c = s.charCodeAt(i); if (c >= 0xd800 && c <= 0xdbff && i + 1 < s.length) { const c2 = s.charCodeAt(i + 1); if (c2 >= 0xdc00 && c2 <= 0xdfff) { c = 0x10000 + ((c - 0xd800) << 10) + (c2 - 0xdc00); i++; } } if (c < 0x80) out.push(c); else if (c < 0x800) out.push(0xc0 | (c >> 6), 0x80 | (c & 63)); else if (c < 0x10000) out.push(0xe0 | (c >> 12), 0x80 | ((c >> 6) & 63), 0x80 | (c & 63)); else out.push(0xf0 | (c >> 18), 0x80 | ((c >> 12) & 63), 0x80 | ((c >> 6) & 63), 0x80 | (c & 63)); } return new Uint8Array(out); };
+const _kdv = new DataView(new ArrayBuffer(8));
 function numLit(v) {
-  const b = Buffer.alloc(8); b.writeDoubleLE(v);
-  return "0x" + b.readBigUInt64LE().toString(16);
+  _kdv.setFloat64(0, v, true);
+  return "0x" + _kdv.getBigUint64(0, true).toString(16);
 }
 function cStr(s) {
   return "\"" + s.replace(/\\/g, "\\\\").replace(/"/g, "\\\"").replace(/\n/g, "\\n").replace(/\r/g, "\\r").replace(/\t/g, "\\t").replace(/\0/g, "\\0") + "\"";
@@ -1104,7 +1106,7 @@ function translate(program, opts) {
   const mainBody = out;
 
   const kInit = [];
-  for (const [s, i] of K) kInit.push("  K[" + i + "] = strn(" + cStr(s) + ", " + Buffer.byteLength(s, "utf8") + ");");
+  for (const [s, i] of K) kInit.push("  K[" + i + "] = strn(" + cStr(s) + ", " + _utf8(s).length + ");");
   const ng = Math.max(globals.length, 1), nk = Math.max(K.size, 1);
   let text = "global G[" + ng + "];\nglobal K[" + nk + "];\n";
   if (needAbstract) text += "fn f_abstract(F, self, argc, argv) { rt_throw(ENV(F)[0]); return 0; }\n";

@@ -150,3 +150,59 @@ test("стд/3д: матрицы и загрузчик .obj считаются �
   assert.strictEqual(j.code, 0, j.out);
   assert.deepStrictEqual(natRun(build(f), tmp), j);
 });
+
+test("стд/3д 3.0: физика Тело3Д, столкновения, камера третьего лица, glTF 2.0, МенеджерСцен — JS = нативно", { skip: !linux && "нужен Linux x86-64" }, () => {
+  const gltf = JSON.stringify({
+    asset: { version: "2.0" },
+    buffers: [{ uri: "data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAAAAABAAIA", byteLength: 42 }],
+    bufferViews: [
+      { buffer: 0, byteOffset: 0, byteLength: 36 },
+      { buffer: 0, byteOffset: 36, byteLength: 6 },
+    ],
+    accessors: [
+      { bufferView: 0, componentType: 5126, count: 3, type: "VEC3" },
+      { bufferView: 1, componentType: 5123, count: 3, type: "SCALAR" },
+    ],
+    meshes: [{ primitives: [{ attributes: { POSITION: 0 }, indices: 1 }] }],
+  });
+  const src = [
+    "подключи \"стд/3д\"",
+    "пусть а = Тело3Д(1, [0, 0.5, 0], [1, 1, 1], [1, 1, 1])",
+    "а.пол_y = 0.5",
+    "пиши а.прыжок(10), а.на_земле",
+    "а.обнови(0.1)",
+    "пиши округли(а.позиция[1], 2), а.на_земле",
+    "пусть б = Объект3Д(1, [0.4, 1.0, 0], [1, 0, 0], [1, 1, 1])",
+    "пиши пересекаются_3д(а, б), пересекаются_сферы([0, 0, 0], 1, [1.5, 0, 0], 1)",
+    "пусть к = Камера()",
+    "камера_третьего_лица(к, [0, 0, 0], 5, 2, 0)",
+    "пиши округли(к.позиция[2], 1)",
+    "пусть м = МенеджерСцен()",
+    "пусть шаг = 0",
+    "м.добавь(\"старт\", функция(дт)", "    шаг += 1", "конец)",
+    "м.обнови(0.016)",
+    "пиши шаг, длина(пирамида_вершины()), длина(цилиндр_вершины(0.5, 1, 8))",
+    "пусть гв = загрузи_gltf_текст(" + JSON.stringify(gltf).replace(/\{/g, "\\{") + ")",
+    "пиши длина(гв), округли(гв[8], 1), округли(гв[17], 1)",
+  ].join("\n");
+  const f = path.join(tmp, "g3v30.pon");
+  fs.writeFileSync(f, src);
+  const j = jsRun(f);
+  assert.strictEqual(j.code, 0, j.out);
+  assert.deepStrictEqual(natRun(build(f), tmp), j);
+});
+
+test("3.0: «собрать» по умолчанию (без --нативно) собирает нативный ELF и PE без Node.js, включая 3D-игру igra3d.pon", { skip: !linux && "нужен Linux x86-64" }, () => {
+  const f = path.join(ROOT, "primery", "igra3d.pon");
+  const outL = path.join(tmp, "igra3d-def");
+  const outW = path.join(tmp, "igra3d-def.exe");
+  const r1 = cp.spawnSync(process.execPath, [CLI, "собрать", f, "-o", outL], { encoding: "utf8", timeout: 60000 });
+  assert.strictEqual(r1.status, 0, r1.stdout + r1.stderr);
+  assert.match(r1.stdout, /без Node\.js/);
+  const r2 = cp.spawnSync(process.execPath, [CLI, "собрать", f, "--цель", "windows", "-o", outW], { encoding: "utf8", timeout: 60000 });
+  assert.strictEqual(r2.status, 0, r2.stdout + r2.stderr);
+  if (has("file")) {
+    assert.match(cp.execFileSync("file", [outL], { encoding: "utf8" }), /ELF 64-bit LSB .*x86-64/);
+    assert.match(cp.execFileSync("file", [outW], { encoding: "utf8" }), /PE32\+ executable .*x86-64/);
+  }
+});

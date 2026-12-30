@@ -9,15 +9,18 @@
   function create(doc, hooks) {
     hooks = hooks || {};
     const win = doc.defaultView;
-    let R0 = null, cv = null, gl = null, frameFn = null, raf = 0, last = 0, stopped = false, t0 = 0;
+    let R0 = null, wrap = null, cv = null, hud = null, hctx = null, gl = null, frameFn = null, raf = 0, last = 0, stopped = false, t0 = 0, actx = null;
     const keys = new Set();
-    const mouse = { x: 0, y: 0, b: false, dx: 0, dy: 0 };
+    const mouse = { x: 0, y: 0, b: false, dx: 0, dy: 0, clicked: false };
+    const touches = new Map();
+    const joy = { on: false, active: false, id: null, dx: 0, dy: 0, cx: 76, cy: 0, r: 46 };
     const progs = [null], meshes = [null], texs = [null], locs = new Map();
     const fail = (m) => { if (R0 && R0.fail) R0.fail(m); throw new Error(m); };
     const num = (v, what) => { if (typeof v !== "number" || !Number.isFinite(v)) fail("«" + what + "» должно быть числом"); return v; };
     const list = (v, what) => { if (!Array.isArray(v)) fail("«" + what + "» должно быть списком"); return v; };
     const need = () => { if (!gl) fail("сначала откройте окно: г3_окно(ширина, высота, заголовок) или окно_3д(…)"); };
     const prog = (id) => { const p = progs[id]; if (!p) fail("нет такой шейдерной программы"); return p; };
+    const pt = (e) => { const r = cv.getBoundingClientRect(); return { x: (e.clientX - r.left) * cv.width / (r.width || 1), y: (e.clientY - r.top) * cv.height / (r.height || 1) }; };
     function stop() { stopped = true; frameFn = null; if (raf) win.cancelAnimationFrame(raf); raf = 0; }
     function run(f, args) {
       if (stopped) return null;
@@ -29,12 +32,24 @@
         return null;
       }
     }
+    function drawJoystick() {
+      if (!joy.on || !hctx) return;
+      joy.cy = cv.height - 76;
+      hctx.save();
+      hctx.beginPath(); hctx.arc(joy.cx, joy.cy, joy.r, 0, Math.PI * 2);
+      hctx.fillStyle = "rgba(255,255,255,0.14)"; hctx.fill();
+      hctx.lineWidth = 2; hctx.strokeStyle = "rgba(255,255,255,0.45)"; hctx.stroke();
+      hctx.beginPath(); hctx.arc(joy.cx + joy.dx * joy.r * 0.72, joy.cy + joy.dy * joy.r * 0.72, 20, 0, Math.PI * 2);
+      hctx.fillStyle = joy.active ? "rgba(96,165,250,0.85)" : "rgba(255,255,255,0.55)"; hctx.fill();
+      hctx.restore();
+    }
     function tick(t) {
       raf = 0;
       if (stopped || !frameFn) return;
       const dt = last ? Math.min(0.1, (t - last) / 1000) : 1 / 60; last = t;
       run(frameFn, [dt]);
-      mouse.dx = 0; mouse.dy = 0;
+      drawJoystick();
+      mouse.dx = 0; mouse.dy = 0; mouse.clicked = false;
       if (!stopped && frameFn) raf = win.requestAnimationFrame(tick);
       else if (!stopped && hooks.exit) hooks.exit();
     }
@@ -53,22 +68,63 @@
       texs.push(t); return texs.length - 1;
     }
     const loc = (p, name) => { if (typeof name !== "string") fail("имя униформы должно быть строкой"); const k = p + "\u0000" + name; if (!locs.has(k)) locs.set(k, gl.getUniformLocation(prog(p), name)); return locs.get(k); };
+    function updateJoy(p) {
+      const ox = p.x - joy.cx, oy = p.y - (cv.height - 76);
+      const d = Math.hypot(ox, oy) || 1, m = Math.min(d, joy.r) / joy.r;
+      joy.dx = (ox / d) * m; joy.dy = (oy / d) * m;
+    }
     const F = {
       "г3_окно": (w, h, title) => {
         if (gl) fail("окно уже открыто");
         num(w, "ширина"); num(h, "высота");
+        wrap = doc.createElement("div");
+        wrap.style.cssText = "position:relative;display:inline-block;max-width:100%;line-height:0;touch-action:none;user-select:none";
         cv = doc.createElement("canvas"); cv.width = w; cv.height = h; cv.tabIndex = 0;
-        cv.style.cssText = "display:block;max-width:100%;outline:none;background:#000;border-radius:8px";
+        cv.style.cssText = "display:block;max-width:100%;outline:none;background:#000;border-radius:8px;touch-action:none";
         cv.title = title == null ? "Понятный 3D" : String(title);
-        doc.body.appendChild(cv);
+        hud = doc.createElement("canvas"); hud.width = w; hud.height = h;
+        hud.style.cssText = "position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none;border-radius:8px";
+        hctx = hud.getContext("2d");
+        wrap.appendChild(cv); wrap.appendChild(hud);
+        doc.body.appendChild(wrap);
         gl = cv.getContext("webgl2", { preserveDrawingBuffer: true, antialias: true });
         if (!gl) fail("браузер не поддерживает WebGL2 — 3D здесь не запустится");
         gl.enable(gl.DEPTH_TEST); gl.viewport(0, 0, w, h);
         win.addEventListener("keydown", (e) => { const n = codeName(e.code); if (n) { keys.add(n); if (n === "пробел" || n.length > 2) e.preventDefault(); } if (n === "выход") stop(); });
         win.addEventListener("keyup", (e) => { const n = codeName(e.code); if (n) keys.delete(n); });
-        cv.addEventListener("mousemove", (e) => { const r = cv.getBoundingClientRect(); mouse.x = (e.clientX - r.left) * cv.width / r.width; mouse.y = (e.clientY - r.top) * cv.height / r.height; mouse.dx += e.movementX || 0; mouse.dy += e.movementY || 0; });
-        cv.addEventListener("mousedown", (e) => { mouse.b = true; cv.focus(); e.preventDefault(); });
-        win.addEventListener("mouseup", () => { mouse.b = false; });
+        cv.addEventListener("mousemove", (e) => {
+          const p = pt(e); mouse.x = p.x; mouse.y = p.y; mouse.dx += e.movementX || 0; mouse.dy += e.movementY || 0;
+          if (joy.active && joy.id === "mouse") updateJoy(p);
+        });
+        cv.addEventListener("mousedown", (e) => {
+          const p = pt(e); mouse.x = p.x; mouse.y = p.y; mouse.b = true; mouse.clicked = true; cv.focus(); e.preventDefault();
+          if (joy.on && Math.hypot(p.x - joy.cx, p.y - (cv.height - 76)) <= joy.r * 1.45) { joy.active = true; joy.id = "mouse"; updateJoy(p); }
+        });
+        win.addEventListener("mouseup", () => { mouse.b = false; if (joy.id === "mouse") { joy.active = false; joy.id = null; joy.dx = 0; joy.dy = 0; } });
+        cv.addEventListener("touchstart", (e) => {
+          e.preventDefault();
+          for (const t of e.changedTouches) {
+            const p = pt(t); touches.set(t.identifier, p);
+            mouse.x = p.x; mouse.y = p.y; mouse.b = true; mouse.clicked = true;
+            if (joy.on && !joy.active && Math.hypot(p.x - joy.cx, p.y - (cv.height - 76)) <= joy.r * 1.7) { joy.active = true; joy.id = t.identifier; updateJoy(p); }
+          }
+        }, { passive: false });
+        cv.addEventListener("touchmove", (e) => {
+          e.preventDefault();
+          for (const t of e.changedTouches) {
+            const p = pt(t); touches.set(t.identifier, p);
+            if (joy.active && joy.id === t.identifier) updateJoy(p);
+          }
+        }, { passive: false });
+        const endTouch = (e) => {
+          for (const t of e.changedTouches) {
+            touches.delete(t.identifier);
+            if (joy.active && joy.id === t.identifier) { joy.active = false; joy.id = null; joy.dx = 0; joy.dy = 0; }
+          }
+          if (!touches.size) mouse.b = false;
+        };
+        cv.addEventListener("touchend", endTouch);
+        cv.addEventListener("touchcancel", endTouch);
         t0 = win.performance.now();
         if (hooks.opened) hooks.opened();
         return null;
@@ -127,7 +183,13 @@
         img.src = url; return id;
       },
       "г3_текстура_слот": (t, s) => { need(); s = s === undefined ? 0 : Math.trunc(num(s, "слот")); gl.activeTexture(gl.TEXTURE0 + s); gl.bindTexture(gl.TEXTURE_2D, texs[t] || null); return null; },
-      "г3_очистить": (r, g, b) => { need(); gl.clearColor(r === undefined ? 0 : num(r, "красный"), g === undefined ? 0 : num(g, "зелёный"), b === undefined ? 0 : num(b, "синий"), 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); return null; },
+      "г3_очистить": (r, g, b) => {
+        need();
+        gl.clearColor(r === undefined ? 0 : num(r, "красный"), g === undefined ? 0 : num(g, "зелёный"), b === undefined ? 0 : num(b, "синий"), 1);
+        gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+        if (hctx) hctx.clearRect(0, 0, hud.width, hud.height);
+        return null;
+      },
       "г3_режим": (m, on) => {
         need(); const cap = { "глубина": gl.DEPTH_TEST, "отсечение": gl.CULL_FACE, "прозрачность": gl.BLEND }[m];
         if (!cap) fail("режим: «глубина», «отсечение» или «прозрачность»");
@@ -143,10 +205,80 @@
         return keys.has(k);
       },
       "г3_мышь": () => { need(); return [Math.round(mouse.x), Math.round(mouse.y), mouse.b, mouse.dx, mouse.dy]; },
-      "г3_захват_мыши": (on) => { need(); try { if (on) cv.requestPointerLock(); else doc.exitPointerLock(); } catch (e) { /* браузер может не разрешить */ } return null; },
+      "г3_захват_мыши": (on) => { need(); try { if (on) cv.requestPointerLock(); else doc.exitPointerLock(); } catch (e) {} return null; },
       "г3_размер": () => { need(); return [cv.width, cv.height]; },
       "г3_время": () => { need(); return (win.performance.now() - t0) / 1000; },
       "г3_снимок": () => { need(); return cv.toDataURL("image/png"); },
+      "г3_текст": (text, x, y, color, size) => {
+        need(); if (!hctx) return null;
+        const sz = size === undefined ? 18 : num(size, "размер");
+        hctx.save();
+        hctx.font = "600 " + sz + "px 'JetBrains Mono', ui-monospace, monospace";
+        hctx.textBaseline = "top";
+        hctx.fillStyle = "rgba(0,0,0,0.55)";
+        hctx.fillText(String(text), num(x, "x") + 1, num(y, "y") + 1);
+        hctx.fillStyle = color == null ? "#ffffff" : String(color);
+        hctx.fillText(String(text), x, y);
+        hctx.restore();
+        return null;
+      },
+      "г3_панель": (x, y, w, h, color) => {
+        need(); if (!hctx) return null;
+        hctx.save();
+        hctx.fillStyle = color == null ? "rgba(15,23,42,0.72)" : String(color);
+        hctx.fillRect(num(x, "x"), num(y, "y"), num(w, "ш"), num(h, "в"));
+        hctx.restore();
+        return null;
+      },
+      "г3_джойстик": (on) => {
+        need();
+        if (on !== undefined) joy.on = !!on; else joy.on = true;
+        let dx = joy.dx, dy = joy.dy;
+        if (!joy.active) {
+          if (keys.has("a") || keys.has("влево")) dx -= 1;
+          if (keys.has("d") || keys.has("вправо")) dx += 1;
+          if (keys.has("w") || keys.has("вверх")) dy -= 1;
+          if (keys.has("s") || keys.has("вниз")) dy += 1;
+        }
+        return [dx, dy];
+      },
+      "г3_кнопка": (id, label, x, y, w, h) => {
+        need();
+        const bx = num(x, "x"), by = num(y, "y"), bw = w === undefined ? 120 : num(w, "ш"), bh = h === undefined ? 44 : num(h, "в");
+        let pressed = false;
+        if (mouse.b && mouse.x >= bx && mouse.x <= bx + bw && mouse.y >= by && mouse.y <= by + bh) pressed = true;
+        for (const p of touches.values()) if (p.x >= bx && p.x <= bx + bw && p.y >= by && p.y <= by + bh) pressed = true;
+        if (hctx) {
+          hctx.save();
+          hctx.fillStyle = pressed ? "rgba(59,130,246,0.9)" : "rgba(30,41,59,0.82)";
+          hctx.strokeStyle = "rgba(148,163,184,0.85)";
+          hctx.lineWidth = 2;
+          hctx.fillRect(bx, by, bw, bh); hctx.strokeRect(bx, by, bw, bh);
+          hctx.fillStyle = "#ffffff";
+          hctx.font = "600 15px 'JetBrains Mono', ui-monospace, monospace";
+          hctx.textAlign = "center"; hctx.textBaseline = "middle";
+          hctx.fillText(String(label == null ? id : label), bx + bw / 2, by + bh / 2);
+          hctx.restore();
+        }
+        return pressed;
+      },
+      "г3_тач": () => { need(); const res = []; for (const [id, p] of touches) res.push([Math.round(p.x), Math.round(p.y), id]); return res; },
+      "г3_звук": (freq, ms, kind) => {
+        try {
+          const AC = win.AudioContext || win.webkitAudioContext;
+          if (!AC) return null;
+          if (!actx) actx = new AC();
+          const o = actx.createOscillator(), g = actx.createGain();
+          o.type = kind ? String(kind) : "triangle";
+          o.frequency.value = Math.max(40, Math.min(8000, num(freq, "частота")));
+          const dur = (ms === undefined ? 120 : num(ms, "мс")) / 1000;
+          g.gain.setValueAtTime(0.14, actx.currentTime);
+          g.gain.exponentialRampToValueAtTime(0.001, actx.currentTime + Math.max(0.02, dur));
+          o.connect(g); g.connect(actx.destination);
+          o.start(); o.stop(actx.currentTime + Math.max(0.02, dur));
+        } catch (e) {}
+        return null;
+      },
     };
     return {
       call(name, a, R) { R0 = R; const f = F[name]; if (!f) fail("нет 3D-функции «" + name + "»"); return f(...a); },

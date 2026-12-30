@@ -9,18 +9,24 @@ const RT_FILES = ["core", "ops", "obj", "methods", "builtins", "extras", "json",
 let RT = null;
 function runtimeSources() {
   if (RT) return RT;
-  const fs = require("fs"), path = require("path");
-  const dir = path.join(__dirname, "rt");
-  if (fs.existsSync(path.join(dir, "core.niz"))) {
-    RT = {};
-    for (const f of RT_FILES) RT[f] = fs.readFileSync(path.join(dir, f + ".niz"), "utf8");
-  } else RT = require("./rt-sborka.js");
+  if (typeof globalThis !== "undefined" && globalThis.__PON_RT) { RT = globalThis.__PON_RT; return RT; }
+  try {
+    const fs = require("fs"), path = require("path");
+    const dir = path.join(__dirname, "rt");
+    if (fs.existsSync(path.join(dir, "core.niz"))) {
+      RT = {};
+      for (const f of RT_FILES) RT[f] = fs.readFileSync(path.join(dir, f + ".niz"), "utf8");
+      return RT;
+    }
+  } catch (e) {}
+  RT = require("./rt-sborka.js");
   return RT;
 }
 
 function buildNative(program, opts) {
   opts = opts || {};
-  const target = opts.target || (process.platform === "win32" ? "windows" : "linux");
+  const plat = (typeof globalThis !== "undefined" && globalThis._pon_host && globalThis._pon_host.platform) || (typeof process !== "undefined" && process.platform) || "linux";
+  const target = opts.target || (plat === "win32" ? "windows" : "linux");
   if (target !== "linux" && target !== "windows") throw new NativeError("неизвестная цель «" + target + "»: можно windows или linux");
   const niz = translate(program, opts);
   if (opts.dumpNiz) opts.dumpNiz(niz);

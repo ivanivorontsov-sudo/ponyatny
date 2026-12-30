@@ -5,7 +5,9 @@
 const { Asm, R } = require("./asm");
 
 class NizError extends Error {}
-const f64bits = (x) => { const b = Buffer.alloc(8); b.writeDoubleLE(x); return b.readBigInt64LE(); };
+const _utf8 = (s) => { const out = []; for (let i = 0; i < s.length; i++) { let c = s.charCodeAt(i); if (c >= 0xd800 && c <= 0xdbff && i + 1 < s.length) { const c2 = s.charCodeAt(i + 1); if (c2 >= 0xdc00 && c2 <= 0xdfff) { c = 0x10000 + ((c - 0xd800) << 10) + (c2 - 0xdc00); i++; } } if (c < 0x80) out.push(c); else if (c < 0x800) out.push(0xc0 | (c >> 6), 0x80 | (c & 63)); else if (c < 0x10000) out.push(0xe0 | (c >> 12), 0x80 | ((c >> 6) & 63), 0x80 | (c & 63)); else out.push(0xf0 | (c >> 18), 0x80 | ((c >> 12) & 63), 0x80 | ((c >> 6) & 63), 0x80 | (c & 63)); } return new Uint8Array(out); };
+const _dv8 = new DataView(new ArrayBuffer(8));
+const f64bits = (x) => { _dv8.setFloat64(0, x, true); return _dv8.getBigInt64(0, true); };
 
 // ---------- лексер ----------
 function lex(src, file) {
@@ -35,7 +37,7 @@ function lex(src, file) {
         if (src[j] === "\\") { const n = src[j + 1]; s += n === "n" ? "\n" : n === "t" ? "\t" : n === "r" ? "\r" : n === "0" ? "\0" : n === "e" ? "\x1b" : n; j += 2; }
         else { if (src[j] === "\n") line++; s += src[j]; j++; }
       }
-      if (c === "'") { const b = Buffer.from(s, "utf8"); toks.push({ t: "num", v: BigInt(b[0] || 0), line }); }
+      if (c === "'") { const b = _utf8(s); toks.push({ t: "num", v: BigInt(b[0] || 0), line }); }
       else toks.push({ t: "str", v: s, line });
       i = j + 1; continue;
     }
@@ -186,7 +188,7 @@ function compileNiz(sources, opts) {
   const data = [];
   const strs = new Map();
   const dataAlloc = (n, al = 8) => { while (data.length % al) data.push(0); const off = data.length; for (let i = 0; i < n; i++) data.push(0); return off; };
-  const strData = (s) => { if (strs.has(s)) return strs.get(s); const b = Buffer.from(s, "utf8"); const off = data.length; for (const x of b) data.push(x); data.push(0); strs.set(s, off); return off; };
+  const strData = (s) => { if (strs.has(s)) return strs.get(s); const b = _utf8(s); const off = data.length; for (const x of b) data.push(x); data.push(0); strs.set(s, off); return off; };
   const err = (m, n) => { throw new NizError((n && n.line ? n.line : "низ") + ": " + m); };
   function cfold(e) {
     switch (e.k) {
@@ -633,6 +635,6 @@ function compileNiz(sources, opts) {
   }
   const ext = a.resolve();
   // убрать неиспользуемые импорты нельзя без перенумерации — оставляем все
-  return { text: a.b, data: Buffer.from(data), ext, imports, entry, bss: 0 };
+  return { text: a.b, data: new Uint8Array(data), ext, imports, entry, bss: 0 };
 }
 module.exports = { compileNiz, parseNiz, NizError };

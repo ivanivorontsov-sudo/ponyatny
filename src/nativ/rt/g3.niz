@@ -266,3 +266,26 @@ fn b_g3_snimok(F, self, argc, argv) {
   free(px); free(fl);
   return NUL;
 }
+
+fn b_g3_tekst(F, self, argc, argv) { g3_need(); return NUL; }
+fn b_g3_panel(F, self, argc, argv) { g3_need(); return NUL; }
+fn b_g3_dzhojstik(F, self, argc, argv) {
+  g3_need();
+  var dx = 0.0; var dy = 0.0;
+  if (ld8(g3_keys + 4) || ld8(g3_keys + 80)) { dx = fsub(dx, 1.0); }
+  if (ld8(g3_keys + 7) || ld8(g3_keys + 79)) { dx = fadd(dx, 1.0); }
+  if (ld8(g3_keys + 26) || ld8(g3_keys + 82)) { dy = fsub(dy, 1.0); }
+  if (ld8(g3_keys + 22) || ld8(g3_keys + 81)) { dy = fadd(dy, 1.0); }
+  var l = list_new(2); list_push(l, dx); list_push(l, dy);
+  return l;
+}
+fn b_g3_knopka(F, self, argc, argv) {
+  g3_need();
+  if (!(g3_mb & 1)) { return FALSEV; }
+  var x = NI(ARG(argc, argv, 2), "x"); var y = NI(ARG(argc, argv, 3), "y");
+  var w = 120; if (argc > 4) { w = NI(ARG(argc, argv, 4), "ш"); }
+  var h = 44; if (argc > 5) { h = NI(ARG(argc, argv, 5), "в"); }
+  return BOOLV(g3_mx >= x && g3_mx <= x + w && g3_my >= y && g3_my <= y + h);
+}
+fn b_g3_tach(F, self, argc, argv) { g3_need(); return list_new(0); }
+fn b_g3_zvuk(F, self, argc, argv) { return NUL; }

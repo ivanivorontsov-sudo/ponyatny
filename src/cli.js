@@ -4,36 +4,8 @@ const fs = require("fs");
 const path = require("path");
 const Y = require("./yadro");
 const VERSION = Y.VERSION;
-const MAGIC = Buffer.from("PONYATNY", "ascii");
 
 if (process.platform === "win32") { try { require("child_process").execFileSync(path.join(process.env.SystemRoot || "C:\\Windows", "System32", "chcp.com"), ["65001"], { stdio: "ignore", windowsHide: true }); } catch (e) {} }
-
-function isSea() { try { return require("node:sea").isSea(); } catch (e) { return false; } }
-
-function readPayload(file) {
-  let fd;
-  try {
-    fd = fs.openSync(file, "r");
-    const size = fs.fstatSync(fd).size;
-    if (size < 16) return null;
-    const tail = Buffer.alloc(16);
-    fs.readSync(fd, tail, 0, 16, size - 16);
-    if (!tail.subarray(8).equals(MAGIC)) return null;
-    const len = Number(tail.readBigUInt64LE(0));
-    if (len <= 0 || len > size - 16) return null;
-    const buf = Buffer.alloc(len);
-    fs.readSync(fd, buf, 0, len, size - 16 - len);
-    return { code: buf.toString("utf8"), baseSize: size - 16 - len };
-  } catch (e) {
-    return null;
-  } finally {
-    if (fd !== undefined) fs.closeSync(fd);
-  }
-}
-
-function runPayload(code) {
-  new Function("require", "process", "Buffer", code)(require, process, Buffer);
-}
 
 function out(s) { process.stdout.write(s + "\n"); }
 function errOut(s) { process.stderr.write(s + "\n"); }
@@ -90,17 +62,16 @@ function parseFlags(args) {
 }
 
 function help() {
-  out("Понятный " + VERSION + " — язык программирования на русском.");
+  out("Понятный " + VERSION + " — язык программирования на русском (без Node.js).");
   out("");
   out("Команды:");
-  out("  ponyatny запустить программа.pon        выполнить программу");
-  out("  ponyatny собрать программа.pon [-o имя]  сделать программу .exe (на Windows) или исполняемый файл (на Linux)");
-  out("  ponyatny собрать программа.pon --нативно [--цель windows|linux]");
-  out("                                           настоящий машинный код x86-64 без Node.js (маленький .exe или ELF)");
-  out("  ponyatny собрать программа.pon --ios     проект для iPhone и iPad (Xcode, подпись через переменные окружения)");
-  out("  ponyatny компилировать программа.pon     получить программа.js (JavaScript для Node.js)");
+  out("  ponyatny запустить программа.pon        выполнить программу (консоль, 2D и 3D без Node.js)");
+  out("  ponyatny собрать программа.pon [-o имя] [--цель windows|linux]");
+  out("                                           собрать нативный исполняемый файл x86-64 (.exe или ELF, без Node.js)");
+  out("  ponyatny собрать программа.pon --ios     проект для iPhone и iPad (Xcode)");
+  out("  ponyatny компилировать программа.pon     экспорт в программа.js (JavaScript)");
   out("  ponyatny проверить программа.pon         только проверить ошибки");
-  out("  ponyatny перевести файл --в язык         по желанию: перевести в python, javascript, csharp или понятный (из .py и .js)");
+  out("  ponyatny перевести файл --в язык         перевести в python, javascript, csharp или понятный (из .py и .js)");
   out("                                           --латиница: русские имена переменных записать латиницей");
   out("  ponyatny компилировать … --ascii          имена в JavaScript только латиницей");
   out("  ponyatny версия");
@@ -128,6 +99,7 @@ function nativeHost() {
   if (process.arch !== "x64") return null;
   return process.platform === "win32" ? "windows" : process.platform === "linux" ? "linux" : null;
 }
+
 function windowProgram(file) {
   if (!nativeHost()) return false;
   try {
@@ -136,20 +108,48 @@ function windowProgram(file) {
     return require("./nativ/index.js").usesWindows(program);
   } catch (e) { return false; }
 }
-function runNative(file) {
+
+function runNative(file, extraArgs) {
   const os = require("os"), cp = require("child_process");
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ponyatny-"));
   const bin = path.join(dir, path.basename(file).replace(/\.pon$/i, "") + (nativeHost() === "windows" ? ".exe" : ""));
   cmdBuildNative(file, { target: nativeHost(), out: bin, quiet: true });
-  const r = cp.spawnSync(bin, process.argv.slice(4), { stdio: "inherit", cwd: process.cwd() });
+  const r = cp.spawnSync(bin, extraArgs || [], { stdio: "inherit", cwd: process.cwd() });
   try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) {}
-  if (r.error) { errOut("Ошибка запуска окна: " + r.error.message); process.exit(1); }
+  if (r.error) { errOut("Ошибка запуска программы: " + r.error.message); process.exit(1); }
   process.exit(r.status === null ? 1 : r.status);
 }
-function cmdRun(file) {
-  if (windowProgram(file)) return runNative(file);
+
+function runEmbedded(file, progArgs) {
   const js = compileFile(file);
-  runPayload(Y.standalone(js));
+  const ask = typeof globalThis._pon_host !== "undefined" && globalThis._pon_host.readLine
+    ? (q) => { if (q) process.stdout.write(q + " "); return globalThis._pon_host.readLine(); }
+    : (q) => Y.nodeAsk(fs, q);
+  const R = Y.makeRuntime({
+    write: (s) => process.stdout.write(s + "\n"),
+    writeErr: (s) => process.stderr.write(s + "\n"),
+    ask,
+    fs,
+    maxSteps: Infinity,
+    args: progArgs || [],
+    color: !!(process.stdout && process.stdout.isTTY),
+  });
+  try {
+    new Function("__R", js)(R);
+  } catch (e) {
+    if (e && e.isExit) { process.exit(e.code || 0); }
+    else if (R.featureCatch(e)) { process.exit(0); }
+    else {
+      const m = e && e.isPon ? e.message : R.explain(e);
+      errOut("Ошибка. " + (R.L ? "Строка " + R.L + ": " : "") + m);
+      process.exit(1);
+    }
+  }
+}
+
+function cmdRun(file, flags, progArgs) {
+  if ((flags && flags.native && nativeHost()) || windowProgram(file)) return runNative(file, progArgs);
+  return runEmbedded(file, progArgs);
 }
 
 function cmdCompile(file, flags) {
@@ -205,38 +205,8 @@ function cmdBuildNative(file, flags) {
 
 function cmdBuild(file, flags) {
   if (flags.ios) return cmdBuildIos(file, flags);
-  if (flags.native) return cmdBuildNative(file, flags);
-  if (windowProgram(file)) {
-    out("В программе есть окна или 3D — собираю её в машинный код (как с --нативно), Node.js внутри не нужен.");
-    if (!flags.target && flags.base) flags.target = /\.exe$/i.test(flags.base) ? "windows" : "linux";
-    return cmdBuildNative(file, flags);
-  }
-  const js = Y.standalone(compileFile(file, flags));
-  let base = flags.base;
-  if (!base) {
-    if (isSea()) base = process.execPath;
-    else {
-      const guess = path.join(__dirname, "..", "dist", process.platform === "win32" ? "ponyatny.exe" : "ponyatny-linux");
-      if (fs.existsSync(guess)) base = guess;
-    }
-  }
-  if (!base || !fs.existsSync(base)) { errOut("Не найден исполняемый файл компилятора, на основе которого собирается программа. Запусти собранный ponyatny.exe или укажи --основа путь."); process.exit(2); }
-  const winBase = /\.exe$/i.test(base);
-  let target = flags.out || file.replace(/\.pon$/i, "");
-  if (winBase && !/\.exe$/i.test(target)) target += ".exe";
-  if (!winBase && !flags.out && !/\.pon$/i.test(file)) target += ".bin";
-  safeTarget(target, [[file, "файлом программы"], [base, "компилятором, на основе которого идёт сборка"], [process.execPath, "самим компилятором"]]);
-  const own = readPayload(base);
-  const baseBuf = fs.readFileSync(base);
-  const body = own ? baseBuf.subarray(0, own.baseSize) : baseBuf;
-  const payload = Buffer.from(js, "utf8");
-  const tail = Buffer.alloc(16);
-  tail.writeBigUInt64LE(BigInt(payload.length), 0);
-  MAGIC.copy(tail, 8);
-  fs.writeFileSync(target, Buffer.concat([body, payload, tail]));
-  try { fs.chmodSync(target, 0o755); } catch (e) {}
-  fs.writeFileSync(target + ".ЛИЦЕНЗИИ.txt", require("./licenzii.js"));
-  out("Готово: " + target + " (" + Math.round((body.length + payload.length) / 1048576) + " МБ)");
+  if (!flags.target && flags.base) flags.target = /\.exe$/i.test(flags.base) ? "windows" : "linux";
+  return cmdBuildNative(file, flags);
 }
 
 function cmdCheck(file, flags) {
@@ -273,22 +243,18 @@ function cmdTranslate(file, flags) {
 }
 
 function main(argv) {
-  if (isSea()) {
-    const own = readPayload(process.execPath);
-    if (own) { runPayload(own.code); return; }
-  }
   const { flags, rest } = parseFlags(argv);
   const [cmd, file] = rest;
   const c = (cmd || "").toLowerCase();
   if (!c || ["помощь", "help", "-h", "--help", "справка"].includes(c)) return help();
   if (["версия", "version", "-v", "--version"].includes(c)) return out("Понятный " + VERSION);
-  if (["запустить", "run", "выполнить"].includes(c)) return cmdRun(file);
+  if (["запустить", "run", "выполнить"].includes(c)) return cmdRun(file, flags, rest.slice(2));
   if (["собрать", "build"].includes(c)) return cmdBuild(file, flags);
   if (["компилировать", "compile", "скомпилировать"].includes(c)) return cmdCompile(file, flags);
   if (["проверить", "check"].includes(c)) return cmdCheck(file, flags);
   if (["лицензии", "лицензия", "licenses", "license"].includes(c)) return out(require("./licenzii.js"));
   if (["перевести", "translate"].includes(c)) return cmdTranslate(file, flags);
-  if (/\.pon$/i.test(cmd) || fs.existsSync(cmd)) return cmdRun(cmd);
+  if (/\.pon$/i.test(cmd) || fs.existsSync(cmd)) return cmdRun(cmd, flags, rest.slice(1));
   const hint = Y.suggest(cmd, ["запустить", "собрать", "компилировать", "проверить", "перевести", "версия", "помощь", "лицензии"]);
   errOut("Не знаю команду «" + cmd + "»." + hint + " Список команд: ponyatny помощь");
   process.exit(2);

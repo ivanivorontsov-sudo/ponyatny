@@ -1,3 +1,4 @@
+const _utf8 = (s) => { const out = []; for (let i = 0; i < s.length; i++) { let c = s.charCodeAt(i); if (c >= 0xd800 && c <= 0xdbff && i + 1 < s.length) { const c2 = s.charCodeAt(i + 1); if (c2 >= 0xdc00 && c2 <= 0xdfff) { c = 0x10000 + ((c - 0xd800) << 10) + (c2 - 0xdc00); i++; } } if (c < 0x80) out.push(c); else if (c < 0x800) out.push(0xc0 | (c >> 6), 0x80 | (c & 63)); else if (c < 0x10000) out.push(0xe0 | (c >> 12), 0x80 | ((c >> 6) & 63), 0x80 | (c & 63)); else out.push(0xf0 | (c >> 18), 0x80 | ((c >> 12) & 63), 0x80 | ((c >> 6) & 63), 0x80 | (c & 63)); } return new Uint8Array(out); };
 "use strict";
 // Запись исполняемых файлов: ELF (Linux x86-64, динамический — только чтобы загрузить системную libc)
 // и PE32+ (Windows x64). Вход: машинный код, данные, список импортов, точка входа.
@@ -10,7 +11,7 @@ class W {
   u32(x) { x >>>= 0; this.u8(x); this.u8(x >> 8); this.u8(x >> 16); this.u8(x >>> 24); }
   u64(x) { let v = BigInt.asUintN(64, BigInt(x)); for (let i = 0; i < 8; i++) { this.u8(Number(v & 255n)); v >>= 8n; } }
   bytes(a) { for (const x of a) this.b.push(x & 255); }
-  str(s) { this.bytes(Buffer.from(s, "utf8")); this.u8(0); }
+  str(s) { this.bytes(_utf8(s)); this.u8(0); }
   pad(to) { while (this.b.length < to) this.b.push(0); }
   set32(at, x) { x >>>= 0; this.b[at] = x & 255; this.b[at + 1] = (x >> 8) & 255; this.b[at + 2] = (x >> 16) & 255; this.b[at + 3] = (x >>> 24) & 255; }
   set64(at, x) { let v = BigInt.asUintN(64, BigInt(x)); for (let i = 0; i < 8; i++) { this.b[at + i] = Number(v & 255n); v >>= 8n; } }
@@ -91,7 +92,7 @@ function writeElf(img) {
   ph(2, 6, dynOff, dyn.length * 16, dyn.length * 16, 8);
   h.u32(0x6474e551); h.u32(6); h.pad(h.pos + 48);
   for (let i = 0; i < h.b.length; i++) w.b[i] = h.b[i];
-  return Buffer.from(w.b);
+  return new Uint8Array(w.b);
 }
 
 const PE_LIBS = { c: "msvcrt.dll", m: "msvcrt.dll", kernel32: "kernel32.dll", shell32: "shell32.dll" };
@@ -147,12 +148,12 @@ function writePe(img, opts) {
     else if (i === 12) { w.u32(idataRva + iatStart); w.u32(iatEnd - iatStart); }
     else { w.u32(0); w.u32(0); }
   }
-  const sec = (name, vsize, rva, raw, rawPtr, ch) => { const n = Buffer.alloc(8); n.write(name); w.bytes(n); w.u32(vsize); w.u32(rva); w.u32(raw); w.u32(rawPtr); w.u32(0); w.u32(0); w.u16(0); w.u16(0); w.u32(ch); };
+  const sec = (name, vsize, rva, raw, rawPtr, ch) => { const n = new Uint8Array(8); const nb = _utf8(name); n.set(nb.subarray(0, 8)); w.bytes(n); w.u32(vsize); w.u32(rva); w.u32(raw); w.u32(rawPtr); w.u32(0); w.u32(0); w.u16(0); w.u16(0); w.u32(ch); };
   const textPtr = hdrSize, idataPtr = textPtr + textRaw, dataPtr = idataPtr + idataRaw;
   sec(".text", img.text.length, textRva, textRaw, textPtr, 0x60000020);
   sec(".idata", idataSize, idataRva, idataRaw, idataPtr, 0xC0000040);
   sec(".data", dataVSize, dataRva, dataRaw, dataPtr, 0xC0000040);
   w.pad(textPtr); w.bytes(text); w.pad(idataPtr); w.bytes(iw.b); w.pad(dataPtr); w.bytes(img.data); w.pad(dataPtr + dataRaw);
-  return Buffer.from(w.b);
+  return new Uint8Array(w.b);
 }
 module.exports = { writeElf, writePe };

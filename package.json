@@ -1,8 +1,8 @@
 {
   "name": "ponyatny",
-  "version": "2.9.0",
+  "version": "3.0.0",
   "private": true,
-  "description": "Понятный — язык программирования на русском: компилятор в JavaScript, сборка .exe и переводчик",
+  "description": "Понятный 3.0 — язык программирования на русском без зависимости от Node.js: нативный компилятор x86-64 (консоль, 2D, 3D), переводчик и песочница",
   "bin": { "ponyatny": "src/cli.js" },
   "scripts": {
     "test": "node scripts/gen-std.js && node scripts/gen-licenzii.js && node --test test/*.test.js",
